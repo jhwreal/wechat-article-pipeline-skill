@@ -12,6 +12,7 @@ Create/check local articles. Create external drafts or publish only when request
 - For article "检查" or "检查一下", read [Check Mode](references/article-check.md) before drafting. Report findings and improvements; edit only when requested. Respect narrower checks.
 - When the user asks to annotate a term, follow [annotations.md](references/annotations.md): use “（注1）” in the text and numbered explanations in a final appendix.
 - Read [writing-donts.md](references/writing-donts.md) before drafting or revising; check articles against it before delivery, repackaging, or publishing, preserving its contextual scope and user-text rules.
+- If the workspace has `.local/writing-style-system.md`, read only that rules file before drafting or revising. Before platform writes, finish the per-article style review and log entry in [style-learning.md](references/style-learning.md); remind the user when pending entries reach 50.
 - Select sparse pull quotes while drafting; follow [Focus Review](references/style-guide.md#focus-review) for full checks and delivery, including missing-quote suggestions.
 - Require the first Markdown H1 as the sole title; rename there.
 - Enable secretary mode only on explicit "打开秘书模式", for this request; read [style-guide.md](references/style-guide.md). Do not mention it unless asked.
@@ -145,7 +146,7 @@ Confirm:
 
 ## References
 
-- Drafting: [workflow.md](references/workflow.md), [style-guide.md](references/style-guide.md).
+- Drafting: [workflow.md](references/workflow.md), [style-guide.md](references/style-guide.md), [style-learning.md](references/style-learning.md).
 - Images: [image-production.md](references/image-production.md), [image-rules.json](references/image-rules.json).
 - Contracts: [job-schema.md](references/job-schema.md).
 - Delivery: [publishing.md](references/publishing.md), [publishing-three-platform.md](references/publishing-three-platform.md), [publishing-toutiao.md](references/publishing-toutiao.md), [publishing-toutiao-browser.md](references/publishing-toutiao-browser.md), [publishing-xiaohongshu.md](references/publishing-xiaohongshu.md), [publishing-xiaohongshu-browser.md](references/publishing-xiaohongshu-browser.md).

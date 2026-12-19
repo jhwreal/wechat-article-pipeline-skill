@@ -56,7 +56,7 @@ python3 wechat-article-pipeline/scripts/doctor_wechat_article_skill.py \
 
 以仓库中的 `wechat-article-pipeline/` 为唯一源码。更新前比较源码与安装目录，合并安装版独有的有效改动，再运行上述同步与 doctor 检查；不要直接覆盖尚未合并的安装版。同步排除本机 `.env`、账号篇号和缓存，不使用 `--delete` 清理运行目录。
 
-每次维护发布都更新 [CHANGELOG.md](CHANGELOG.md)，在 commit 正文写明问题、修改及验证结果，并为版本创建带说明的 annotated tag。详细说明保存在 `docs/releases/<tag>.md`，发布工作流会同步到 GitHub Release；已发布 tag 保留不移动。本次记录和回退方法见 [v1.9.8 发布说明](docs/releases/v1.9.8.md)。
+每次维护发布都更新 [CHANGELOG.md](CHANGELOG.md)，在 commit 正文写明问题、修改及验证结果，并为版本创建带说明的 annotated tag。详细说明保存在 `docs/releases/<tag>.md`，发布工作流会同步到 GitHub Release；已发布 tag 保留不移动。本次记录和回退方法见 [v1.9.9 发布说明](docs/releases/v1.9.9.md)。
 
 发布后的说明勘误以新提交记录。当安装包源码与当前版本标签一致时，`main` 的测试通过后会自动同步对应的 Release 说明，不替换标签或安装包；源码变化需要发布新版本。
 
@@ -122,6 +122,10 @@ rsync -a --exclude=".env" --exclude=".env.lock" --exclude="__pycache__/" --exclu
 当你已经通过口述或长段文字给出了文章的核心判断、叙述顺序、例子和表达节奏，可以明确说“打开秘书模式”。该模式只整理你已经说出的文章主线，保留开头、结论、例子顺序、重复锚点、情绪力度和说话习惯，主要修正断句、段落、明显口误、重复口头语和局部衔接。
 
 秘书模式不会自行扩大主题，不会补写一套更完整的观点。原素材存在关键缺口时，Agent 会指出缺口或询问，不会替你发明新的主张。
+
+### 写作风格学习
+
+工作区可以在 `.local/` 下维护两份只属于本机的文件：精简的长期规则 `writing-style-system.md`，以及只追加的逐篇复盘日志 `writing-style-log.md`。写作和改稿时只读规则；每篇发布前对比 AI 初稿与用户终稿，复盘结论追加进日志。待汇总条目满 50 条时提醒你做一次整体汇总，同类改法在至少两篇文章出现才升级为规则。个性化内容不进入本仓库。详见 [风格学习说明](wechat-article-pipeline/references/style-learning.md)。
 
 ### 检查模式
 
@@ -250,7 +254,8 @@ https://developers.weixin.qq.com/platform
 
 ## 七、版本说明
 
-- `V 1.9.8（当前版本）`：Codex 与 Antigravity 共用公众号篇号配置，小红书增加图片、草稿重开和发布设置核验。详见 [发布说明](docs/releases/v1.9.8.md)。
+- `V 1.9.9（当前版本）`：写作风格学习拆成精简规则文件和只追加的复盘日志，写作时只读规则；新增日志计数脚本，待汇总满 50 条提醒整体汇总。详见 [发布说明](docs/releases/v1.9.9.md)。
+- `V 1.9.8`：Codex 与 Antigravity 共用公众号篇号配置，小红书增加图片、草稿重开和发布设置核验。详见 [发布说明](docs/releases/v1.9.8.md)。
 - `V 1.9.7`：修复仅改配图配置后重新打包仍误报保存冲突的问题，区分版本冲突与服务断开，保留外部改稿保护。详见 [发布说明](docs/releases/v1.9.7.md)。
 - `V 1.9.6`：微信复制从题图开始，排除文章总标题，保留原创篇号和正文小标题；预览与源稿仍保留标题。详见 [发布说明](docs/releases/v1.9.6.md)。
 - `V 1.9.5`：写稿时主动挑选少量核心金句，交付和完整检查时复核质量与密度；缺少合适金句时提供结构和候选句建议，常规打包保留选定标记。详见 [发布说明](docs/releases/v1.9.5.md)。
@@ -386,6 +391,10 @@ If you have already supplied the article's main judgment, narrative order, examp
 
 Secretary Mode does not broaden the thesis, invent a more complete argument, add a balancing framework, or replace your structure with a report-like AI outline. If the source has a material gap, the agent identifies or asks about it instead of inventing a new claim.
 
+### Style Learning
+
+A workspace can keep two machine-local files under `.local/`: a short long-lived rules file `writing-style-system.md` and an append-only per-article review log `writing-style-log.md`. Agents read only the rules while writing. Before each publish, the AI baseline is compared with the user's final draft and the conclusion is appended to the log. After 50 pending entries the agent reminds you to consolidate; a pattern becomes a rule only after it appears in at least two articles. Personal style data never enters this repository. See [style learning](wechat-article-pipeline/references/style-learning.md).
+
 ### Check Mode
 
 Say “检查” or “检查一下” while working on an article, or identify the article to check. The agent uses the latest available draft when the target is clear and respects requests limited to a single check.
@@ -509,7 +518,8 @@ Preview sending requires a separate explicit request plus `--send-preview` and p
 
 ## 7. Release Notes
 
-- `V 1.9.8 (current version)` shares publisher settings across agent installations and verifies Xiaohongshu images, reopened drafts and submission settings. See [release notes](docs/releases/v1.9.8.md).
+- `V 1.9.9 (current version)`: Split style learning into a short rules file and an append-only review log; agents read only the rules while writing, and a log counter reminds the user to consolidate after 50 pending entries. See [release notes](docs/releases/v1.9.9.md).
+- `V 1.9.8`: Shares publisher settings across agent installations and verifies Xiaohongshu images, reopened drafts and submission settings. See [release notes](docs/releases/v1.9.8.md).
 - `V 1.9.7`: Fix false save conflicts after image-metadata-only rebuilds, distinguish version conflicts from disconnected services, and preserve external-edit protection. See [release notes](docs/releases/v1.9.7.md).
 - `V 1.9.6`: WeChat copy starts at the cover and excludes the article title while preserving the signature and body headings. Preview and source keep the title. See [release notes](docs/releases/v1.9.6.md).
 - `V 1.9.5`: Select sparse pull quotes while drafting, review their quality and density before delivery, and suggest structural improvements and candidate sentences when none is suitable. Normal packaging preserves editorial choices. See [release notes](docs/releases/v1.9.5.md).

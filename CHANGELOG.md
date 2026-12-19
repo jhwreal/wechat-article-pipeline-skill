@@ -1,5 +1,12 @@
 # 更新记录
 
+## v1.9.9 — 2026-12-19
+
+- 写作风格学习拆成两份工作区本地文件：精简长期规则 `.local/writing-style-system.md` 与只追加的逐篇复盘日志 `.local/writing-style-log.md`。写作、改稿、检查前只读规则，日志只在汇总时读取。
+- 新增 `scripts/style_learning_log.py`：`append` 追加单篇结论，`status` 统计待汇总条目，`mark-consolidated` 在规则更新后归档；待汇总满 50 条时返回 `consolidation_due` 并提示提醒用户。
+- 新增 [style-learning.md](wechat-article-pipeline/references/style-learning.md)，规定基线、终稿、diff、复盘与日志的顺序，区分作者亲笔改动和助手代写，以及“至少两篇同类证据才升级为规则”的汇总门槛。
+- 验证与升级方式见 [发布说明](docs/releases/v1.9.9.md)。
+
 ## v1.9.8 — 2026-11-25
 
 - 工作区可绑定同一份公众号配置，让 Codex 与 Antigravity 的打包、清单和微信 API 使用相同账号、署名和篇号。
