@@ -340,6 +340,58 @@ def format_text_lines(lines: list[str]) -> str:
     return "<br>".join(inline_format(line.strip()) for line in lines)
 
 
+def _measure_cell_visual_width(raw_cell: str) -> int:
+    plain = re.sub(r"\*\*|==|`", "", raw_cell or "")
+    plain = re.sub(r"(^|\s)\*|\*(\s|$)", r"\1\2", plain).strip()
+    parts = [part.strip() for part in re.split(r"<br\s*/?>", plain, flags=re.I) if part.strip()]
+    if not parts:
+        return 2
+    widths = [sum(2 if ord(ch) > 255 else 1 for ch in part) for part in parts]
+    max_line = max(widths)
+    if len(parts) > 1:
+        return max(4, int(max_line * 1.15 + 0.5))
+    return max(2, widths[0])
+
+
+def _compute_table_column_widths(raw_header: list[str], raw_body: list[list[str]]) -> list[int] | None:
+    col_count = len(raw_header)
+    if col_count < 2 or col_count > 4:
+        return None
+    demands: list[float] = []
+    for col in range(col_count):
+        header_w = _measure_cell_visual_width(raw_header[col])
+        body_ws = sorted(_measure_cell_visual_width(row[col]) for row in raw_body)
+        p85 = body_ws[min(len(body_ws) - 1, int((len(body_ws) - 1) * 0.85))] if body_ws else header_w
+        demands.append(max(header_w, p85, 4) ** 0.65)
+    min_pct = 16 if col_count == 4 else 13
+    locked = [False] * col_count
+    pcts = [0.0] * col_count
+    remaining = 100.0
+    changed = True
+    while changed:
+        changed = False
+        free_sum = sum(demands[i] for i in range(col_count) if not locked[i]) or 1
+        for i in range(col_count):
+            if locked[i]:
+                continue
+            share = (demands[i] / free_sum) * remaining
+            if share < min_pct:
+                pcts[i] = float(min_pct)
+                locked[i] = True
+                remaining -= min_pct
+                changed = True
+    free_indices = [i for i in range(col_count) if not locked[i]]
+    free_sum = sum(demands[i] for i in free_indices) or 1
+    for i in free_indices:
+        pcts[i] = (demands[i] / free_sum) * remaining
+    rounded = [int(v + 0.5) for v in pcts]
+    diff = 100 - sum(rounded)
+    if diff:
+        max_idx = max(range(col_count), key=lambda i: rounded[i])
+        rounded[max_idx] += diff
+    return rounded
+
+
 def markdown_table_html(block: str) -> str | None:
     lines = [line.strip() for line in block.strip().splitlines() if line.strip()]
     if len(lines) < 2:
@@ -389,11 +441,17 @@ def markdown_table_html(block: str) -> str | None:
         else:
             alignments.append("left")
 
+    col_widths = _compute_table_column_widths(raw_rows[0], raw_rows[2:])
+    # Keep widths inline: the draft sanitizer rejects colgroup and col.
+    def format_cell(raw_cell: str) -> str:
+        return re.sub(r"&lt;br\s*/?&gt;", "<br>", inline_format(raw_cell.strip()), flags=re.I)
+
     def render_row(cells: list[str], tag: str, base_style: str) -> str:
         rendered: list[str] = []
         for index, cell in enumerate(cells):
-            style = f"{base_style};text-align:{alignments[index]}"
-            rendered.append(f'<{tag} style="{style}">{inline_format(cell.strip())}</{tag}>')
+            width_part = f";width:{col_widths[index]}%" if col_widths else ""
+            style = f"{base_style}{width_part};text-align:{alignments[index]}"
+            rendered.append(f'<{tag} style="{style}">{format_cell(cell)}</{tag}>')
         return "<tr>" + "".join(rendered) + "</tr>"
 
     header = render_row(raw_rows[0], "th", TABLE_HEADER_STYLE)

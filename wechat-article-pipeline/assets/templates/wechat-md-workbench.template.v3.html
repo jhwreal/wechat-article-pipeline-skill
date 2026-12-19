@@ -438,10 +438,11 @@
     }
     .preview table:not(:has(tr > :nth-child(5))) th,
     .preview table:not(:has(tr > :nth-child(5))) td {
-      padding: 10px 8px;
+      padding: 8px 6px;
       white-space: normal;
       overflow-wrap: anywhere;
       word-break: normal;
+      vertical-align: middle;
     }
     .preview img {
       max-width: 100%;
@@ -1071,13 +1072,18 @@
       setStyle('li', 'margin:8px 0;');
       setStyle('table', 'width:100%; border-collapse:collapse; margin:18px 0; display:block; overflow-x:auto; border:1px solid #eaecf0;');
       setStyle('thead', 'background:#f8fafc;');
-      setStyle('th', 'padding:10px 12px; border-bottom:1px solid #eaecf0; text-align:left; white-space:nowrap; font-size:14px;');
-      setStyle('td', 'padding:10px 12px; border-bottom:1px solid #eaecf0; text-align:left; white-space:nowrap; font-size:14px;');
+      root.querySelectorAll('th, td').forEach(cell => {
+        const align = cell.getAttribute('data-align') || 'left';
+        cell.setAttribute('style', `padding:10px 12px; border-bottom:1px solid #eaecf0; text-align:${align}; vertical-align:middle; white-space:nowrap; font-size:14px;`);
+      });
       root.querySelectorAll('table').forEach(table => {
         if (table.querySelector('tr > :nth-child(5)')) return;
         table.setAttribute('style', 'width:100%; max-width:100%; table-layout:fixed; border-collapse:collapse; margin:18px 0; display:table; border:1px solid #eaecf0;');
         table.querySelectorAll('th, td').forEach(cell => {
-          cell.setAttribute('style', 'padding:10px 8px; border-bottom:1px solid #eaecf0; text-align:left; white-space:normal; overflow-wrap:anywhere; word-break:normal; font-size:14px;');
+          const align = cell.getAttribute('data-align') || 'left';
+          const width = cell.getAttribute('data-col-width');
+          const widthPart = width ? ` width:${width};` : '';
+          cell.setAttribute('style', `padding:8px 6px; border-bottom:1px solid #eaecf0;${widthPart} text-align:${align}; vertical-align:middle; white-space:normal; overflow-wrap:anywhere; word-break:normal; font-size:14px;`);
         });
       });
       setStyle('img', 'max-width:100%; display:block; margin:0 auto; border-radius:8px;');

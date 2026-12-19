@@ -12,7 +12,8 @@ function extract(name) {
   return template.slice(start, start + 1 + next);
 }
 const helpers = ['escapeHtml', 'isSafeMarkdownUrl', 'inlineFormat', 'getMarkdownBlocks',
-  'previewBlockAttributes', 'parseTable', 'blockquoteToHtml', 'markdownToHtml'];
+  'previewBlockAttributes', 'measureCellVisualWidth', 'computeTableColumnWidths',
+  'formatTableCell', 'parseTable', 'blockquoteToHtml', 'markdownToHtml'];
 const context = {};
 vm.createContext(context);
 vm.runInContext(helpers.map(extract).join('\n'), context);
@@ -40,4 +41,14 @@ test('escaped punctuation stays literal and inline code is not formatted', () =>
   assert.equal(context.inlineFormat(context.escapeHtml(String.raw`\`literal\``)), '&#96;literal&#96;');
   assert.equal(context.inlineFormat(context.escapeHtml(String.raw`\*literal\* **bold**`)), '&#42;literal&#42; <strong>bold</strong>');
   assert.equal(context.inlineFormat(context.escapeHtml('`f\\*\\*k **bold** [x](https://example.com)`')), '<code>f\\*\\*k **bold** [x](https://example.com)</code>');
+});
+
+test('compact tables distribute widths and preserve alignment and line breaks', () => {
+  const rendered = context.markdownToHtml('| A | 说明 |\n| :---: | ---: |\n| 1 | 示例<br>第二行 |');
+  assert.match(rendered, /data-align="center"/);
+  assert.match(rendered, /data-align="right"/);
+  assert.match(rendered, /示例<br>第二行/);
+  const widths = [...rendered.matchAll(/<th .*?data-col-width="(\d+)%"/g)].map(m => Number(m[1]));
+  assert.equal(widths[0] + widths[1], 100);
+  assert.ok(widths[1] > widths[0]);
 });

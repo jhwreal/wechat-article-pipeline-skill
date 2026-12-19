@@ -106,17 +106,107 @@
       return `class="preview-block" data-source-line="${source.startLine}" data-source-end-line="${source.endLine}" data-source-start="${source.startOffset}" data-source-end="${source.endOffset}" data-source-block="${blockIndex}"`;
     }
 
+    function measureCellVisualWidth(rawCell) {
+      const plain = String(rawCell || '')
+        .replace(/\*\*|==|`/g, '')
+        .replace(/(^|\s)\*|\*(\s|$)/g, '$1$2')
+        .trim();
+      const parts = plain.split(/<br\s*\/?>/i).map(part => part.trim()).filter(Boolean);
+      const lineWidth = text => {
+        let width = 0;
+        for (const ch of text) {
+          width += ch.charCodeAt(0) > 255 ? 2 : 1;
+        }
+        return width;
+      };
+      if (!parts.length) return 2;
+      const widths = parts.map(lineWidth);
+      const maxLine = Math.max(...widths);
+      if (parts.length > 1) return Math.max(4, Math.round(maxLine * 1.15));
+      return Math.max(2, widths[0]);
+    }
+
+    function computeTableColumnWidths(rawHeader, rawBody) {
+      const colCount = rawHeader.length;
+      if (colCount < 2 || colCount > 4) return null;
+      const demands = [];
+      for (let col = 0; col < colCount; col++) {
+        const headerW = measureCellVisualWidth(rawHeader[col]);
+        const bodyWs = rawBody
+          .map(row => measureCellVisualWidth(row[col] || ''))
+          .sort((a, b) => a - b);
+        const p85 = bodyWs.length
+          ? bodyWs[Math.min(bodyWs.length - 1, Math.floor((bodyWs.length - 1) * 0.85))]
+          : headerW;
+        demands.push(Math.pow(Math.max(headerW, p85, 4), 0.65));
+      }
+      const minPct = colCount === 4 ? 16 : 13;
+      const locked = new Array(colCount).fill(false);
+      let remainingPct = 100;
+      let changed = true;
+      const pcts = new Array(colCount).fill(0);
+      while (changed) {
+        changed = false;
+        const freeSum = demands.reduce((sum, value, idx) => sum + (locked[idx] ? 0 : value), 0) || 1;
+        for (let idx = 0; idx < colCount; idx++) {
+          if (locked[idx]) continue;
+          const share = (demands[idx] / freeSum) * remainingPct;
+          if (share < minPct) {
+            pcts[idx] = minPct;
+            locked[idx] = true;
+            remainingPct -= minPct;
+            changed = true;
+          }
+        }
+      }
+      const freeIndices = demands.map((_v, idx) => idx).filter(idx => !locked[idx]);
+      const freeSum = freeIndices.reduce((sum, idx) => sum + demands[idx], 0) || 1;
+      freeIndices.forEach(idx => {
+        pcts[idx] = (demands[idx] / freeSum) * remainingPct;
+      });
+      const rounded = pcts.map(value => Math.round(value));
+      const diff = 100 - rounded.reduce((sum, value) => sum + value, 0);
+      if (diff !== 0) {
+        let maxIdx = 0;
+        for (let idx = 1; idx < colCount; idx++) {
+          if (rounded[idx] > rounded[maxIdx]) maxIdx = idx;
+        }
+        rounded[maxIdx] += diff;
+      }
+      return rounded;
+    }
+
+    function formatTableCell(rawCell) {
+      return inlineFormat(escapeHtml(rawCell.trim())).replace(/&lt;br\s*\/?&gt;/gi, '<br>');
+    }
+
     function parseTable(block, attributes) {
       const lines = block.trim().split('\n');
       if (lines.length < 2) return null;
-      const rows = lines
+      const rawRows = lines
         .map(line => line.trim())
         .filter(Boolean)
-        .map(line => line.replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => inlineFormat(escapeHtml(cell.trim()))));
-      if (!rows[1].every(cell => /^:?-{3,}:?$/.test(cell.replace(/<[^>]+>/g, '')))) return null;
-      const header = rows[0];
-      const body = rows.slice(2);
-      return `<table ${attributes}><thead><tr>${header.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+        .map(line => line.replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim()));
+      const delimiters = rawRows[1];
+      if (!delimiters.length || !delimiters.every(cell => /^:?-{3,}:?$/.test(cell))) return null;
+      const alignments = delimiters.map(cell => {
+        if (cell.startsWith(':') && cell.endsWith(':')) return 'center';
+        if (cell.endsWith(':')) return 'right';
+        return 'left';
+      });
+      const rawHeader = rawRows[0];
+      const rawBody = rawRows.slice(2);
+      const colWidths = computeTableColumnWidths(rawHeader, rawBody);
+      const colgroup = colWidths
+        ? `<colgroup>${colWidths.map(w => `<col style="width:${w}%;" />`).join('')}</colgroup>`
+        : '';
+      const renderCells = (row, tag) => row.map((cell, idx) => {
+        const align = alignments[idx] || 'left';
+        const widthAttr = colWidths && colWidths[idx] ? ` data-col-width="${colWidths[idx]}%"` : '';
+        const widthStyle = colWidths && colWidths[idx] ? `width:${colWidths[idx]}%;` : '';
+        return `<${tag} data-align="${align}"${widthAttr} style="${widthStyle}text-align:${align};vertical-align:middle;">${formatTableCell(cell)}</${tag}>`;
+      }).join('');
+      return `<table ${attributes}>${colgroup}<thead><tr>${renderCells(rawHeader, 'th')}</tr></thead><tbody>${rawBody.map(r => `<tr>${renderCells(r, 'td')}</tr>`).join('')}</tbody></table>`;
     }
 
     function blockquoteToHtml(block, attributes) {
