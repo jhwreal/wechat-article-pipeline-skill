@@ -225,6 +225,12 @@
         if (!block) continue;
         const attributes = previewBlockAttributes(source, blockIndex);
 
+        const video = block.match(/^!video\[([^\]\n]+)\]\(([^\n]+\.mp4)\)$/i);
+        if (video && !/^(?:\/)|[\\:?#%\x00-\x1f]|(?:^|\/)\.\.(?:\/|$)/.test(video[2].trim())) {
+          const src = video[2].trim().split('/').map(encodeURIComponent).join('/');
+          html += `<figure ${attributes} style="margin:18px 0"><video controls playsinline preload="metadata" style="display:block;width:100%" src="${escapeHtml(src)}" aria-label="${escapeHtml(video[1])}"></video></figure>`;
+          continue;
+        }
         const tableHtml = parseTable(block, attributes);
         if (tableHtml) {
           html += tableHtml;

@@ -21,6 +21,7 @@ wechat-article-pipeline/
 - 输出可持续编辑的本地 HTML 工作台，可将修改写回 Markdown、HTML 和发布数据；同一份 Markdown 可切换微信、头条、小红书三种可视化预览，页面只挂载当前预览，并用一个随平台切换的主按钮复制当前格式
 - 复制前显示标题长度、标题层级、图片数量和平台准备状态；头条缺少有效托管回执时回退内嵌原图，原图读取或小红书图片转码失败时会在写入剪贴板前停止
 - 支持无配图排版、只补缺失图片、单张图片重做，以及只修改标题、正文或配图等增量处理路径
+- 正文中单独一段写 `!video[实机演示](demo.mp4)`，导入公众号草稿时自动上传视频并在原位插入播放器。支持文章目录及子目录内不超过 10 MB 的 MP4，需要 FFmpeg。详见[正文视频](wechat-article-pipeline/references/publishing.md#正文视频)。
 - 可通过微信官方 API 上传正文图片、上传封面素材、创建并验证草稿；中断后可保留进度继续处理，并可在成功创建新草稿后安全递增原创篇号
 - 可通过 Chrome + macOS 系统剪贴板同步今日头条和小红书长文草稿；两者优先复制语义化富文本，头条使用单级大标题，小红书保留两级标题与原始图片位置
 - 支持一次生成文章包后同步三平台草稿：微信使用官方 API，头条和小红书使用已登录 Chrome；统一状态文件支持部分成功后继续，草稿同步不会默认公开发布
@@ -56,7 +57,7 @@ python3 wechat-article-pipeline/scripts/doctor_wechat_article_skill.py \
 
 以仓库中的 `wechat-article-pipeline/` 为唯一源码。更新前比较源码与安装目录，合并安装版独有的有效改动，再运行上述同步与 doctor 检查；不要直接覆盖尚未合并的安装版。同步排除本机 `.env`、账号篇号和缓存，不使用 `--delete` 清理运行目录。
 
-每次维护发布都更新 [CHANGELOG.md](CHANGELOG.md)，在 commit 正文写明问题、修改及验证结果，并为版本创建带说明的 annotated tag。详细说明保存在 `docs/releases/<tag>.md`，发布工作流会同步到 GitHub Release；已发布 tag 保留不移动。本次记录和回退方法见 [v1.9.9 发布说明](docs/releases/v1.9.9.md)。
+每次维护发布都更新 [CHANGELOG.md](CHANGELOG.md)，在 commit 正文写明问题、修改及验证结果，并为版本创建带说明的 annotated tag。详细说明保存在 `docs/releases/<tag>.md`，发布工作流会同步到 GitHub Release；已发布 tag 保留不移动。本次记录和回退方法见 [v2.0.0 发布说明](docs/releases/v2.0.0.md)。
 
 发布后的说明勘误以新提交记录。当安装包源码与当前版本标签一致时，`main` 的测试通过后会自动同步对应的 Release 说明，不替换标签或安装包；源码变化需要发布新版本。
 
@@ -254,7 +255,8 @@ https://developers.weixin.qq.com/platform
 
 ## 七、版本说明
 
-- `V 1.9.9（当前版本）`：写作风格学习拆成精简规则文件和只追加的复盘日志，写作时只读规则；新增日志计数脚本，待汇总满 50 条提醒整体汇总。详见 [发布说明](docs/releases/v1.9.9.md)。
+- `V 2.0.0（当前版本）`：公众号草稿支持自动上传 MP4 视频，在正文指定位置插入微信播放器，并回读草稿核对视频。详见 [发布说明](docs/releases/v2.0.0.md)。
+- `V 1.9.9`：写作风格学习拆成精简规则文件和只追加的复盘日志，写作时只读规则；新增日志计数脚本，待汇总满 50 条提醒整体汇总。详见 [发布说明](docs/releases/v1.9.9.md)。
 - `V 1.9.8`：Codex 与 Antigravity 共用公众号篇号配置，小红书增加图片、草稿重开和发布设置核验。详见 [发布说明](docs/releases/v1.9.8.md)。
 - `V 1.9.7`：修复仅改配图配置后重新打包仍误报保存冲突的问题，区分版本冲突与服务断开，保留外部改稿保护。详见 [发布说明](docs/releases/v1.9.7.md)。
 - `V 1.9.6`：微信复制从题图开始，排除文章总标题，保留原创篇号和正文小标题；预览与源稿仍保留标题。详见 [发布说明](docs/releases/v1.9.6.md)。
@@ -297,6 +299,7 @@ wechat-article-pipeline/
 - Persistent local HTML workbench editing that can write changes back to Markdown, HTML, and publishing data, with lazy switchable WeChat, Toutiao, and Xiaohongshu previews plus one context-aware copy action
 - Pre-copy checks for title length, heading structure, image counts, and platform readiness, with hard stops before incomplete rich HTML reaches the clipboard
 - Incremental paths for no-image formatting, missing-image repair, single-image regeneration, and title/body/layout/image-only changes
+- Put `!video[Demo](demo.mp4)` in a separate paragraph to upload a local MP4 and insert a verified player in the WeChat draft. Use a file up to 10 MB in the article directory or a subdirectory. Requires FFmpeg.
 - Official API workflow for image upload, draft creation, and verification, with recoverable interrupted runs and safe original-issue increment after a new draft succeeds
 - Chrome + macOS system-clipboard draft delivery for Toutiao and Xiaohongshu long-form content, including platform-specific heading normalization
 - Resumable one-request three-platform draft sync: official API for WeChat, authenticated Chrome UI for Toutiao and Xiaohongshu; draft sync never implies public publishing
@@ -518,7 +521,8 @@ Preview sending requires a separate explicit request plus `--send-preview` and p
 
 ## 7. Release Notes
 
-- `V 1.9.9 (current version)`: Split style learning into a short rules file and an append-only review log; agents read only the rules while writing, and a log counter reminds the user to consolidate after 50 pending entries. See [release notes](docs/releases/v1.9.9.md).
+- `V 2.0.0 (current version)` automatically uploads MP4 videos, embeds WeChat players at the requested article positions and verifies them in the saved draft. See [release notes](docs/releases/v2.0.0.md).
+- `V 1.9.9`: Split style learning into a short rules file and an append-only review log; agents read only the rules while writing, and a log counter reminds the user to consolidate after 50 pending entries. See [release notes](docs/releases/v1.9.9.md).
 - `V 1.9.8`: Shares publisher settings across agent installations and verifies Xiaohongshu images, reopened drafts and submission settings. See [release notes](docs/releases/v1.9.8.md).
 - `V 1.9.7`: Fix false save conflicts after image-metadata-only rebuilds, distinguish version conflicts from disconnected services, and preserve external-edit protection. See [release notes](docs/releases/v1.9.7.md).
 - `V 1.9.6`: WeChat copy starts at the cover and excludes the article title while preserving the signature and body headings. Preview and source keep the title. See [release notes](docs/releases/v1.9.6.md).

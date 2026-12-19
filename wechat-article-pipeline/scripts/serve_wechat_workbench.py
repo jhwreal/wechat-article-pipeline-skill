@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import wechat_video
 import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -91,6 +92,14 @@ def make_handler(document: WorkbenchDocument):
                     self.wfile.write(body)
                 return
             allowed = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".js"}
+            if target.suffix.lower() == ".mp4" and document.markdown_path.is_file():
+                base = document.markdown_path.parent
+                sources = wechat_video.sources(document.markdown_path.read_text(encoding="utf-8"))
+                if target.is_relative_to(base) and any(
+                    not Path(src).is_absolute() and ".." not in Path(src).parts
+                    and (base / src).resolve() == target for src in sources
+                ):
+                    allowed.add(".mp4")
             if not is_relative_to(target, document.workspace) or not target.is_file() or target.suffix.lower() not in allowed:
                 self.send_json(404, {"error": "this server only edits its bound article"})
                 return

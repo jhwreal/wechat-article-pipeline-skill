@@ -353,7 +353,10 @@ class WorkbenchRevisionSafetyTest(unittest.TestCase):
                 self.assertIn(title + '更新', builder.read_bootstrap(html.read_text())['markdown'])
 
     def test_http_binds_html_save_and_asset_requests_to_one_article(self):
-        a, b = self.article('a'), self.article('b', '# B\n\nB原文')
+        (self.root / 'clip.mp4').write_bytes(b'0000ftypisom0000')
+        (self.root / 'unrelated.mp4').write_bytes(b'other')
+        a = self.article('a', '# A\n\n!video[演示](clip.mp4)')
+        b = self.article('b', '# B\n\nB原文')
         doc = self.document(a)
         httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(server.make_handler(doc), directory=str(self.root)))
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -364,6 +367,11 @@ class WorkbenchRevisionSafetyTest(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as blocked:
                 opener.open(origin + '/b.html')
             self.assertEqual(blocked.exception.code, 404)
+            with opener.open(origin + '/clip.mp4') as response:
+                self.assertEqual(response.read(), b'0000ftypisom0000')
+            with self.assertRaises(urllib.error.HTTPError) as unrelated:
+                opener.open(origin + '/unrelated.mp4')
+            self.assertEqual(unrelated.exception.code, 404)
             with opener.open(origin + '/a.html') as response:
                 bootstrap = builder.read_bootstrap(response.read().decode())
             with opener.open(origin + server.STATUS_ENDPOINT) as response:

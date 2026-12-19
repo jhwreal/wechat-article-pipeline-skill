@@ -52,3 +52,11 @@ test('compact tables distribute widths and preserve alignment and line breaks', 
   assert.equal(widths[0] + widths[1], 100);
   assert.ok(widths[1] > widths[0]);
 });
+
+test('video blocks preview only local MP4s and preserve source order', () => {
+  const html = context.markdownToHtml('前面\n\n!video[实机](clips/a b.mp4)\n\n后面');
+  assert.match(html, /前面.*<video controls .*src="clips\/a%20b.mp4".*后面/s);
+  for (const source of ['../test.mp4', 'https://example.org/demo.mp4', '/private.mp4', 'x%2fy.mp4']) {
+    assert.doesNotMatch(context.markdownToHtml(`!video[示例](${source})`), /<video/);
+  }
+});
