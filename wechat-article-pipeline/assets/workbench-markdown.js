@@ -129,7 +129,10 @@
     function computeTableColumnWidths(rawHeader, rawBody) {
       const colCount = rawHeader.length;
       if (colCount < 2 || colCount > 4) return null;
+      const referenceWidth = colCount === 2 ? 288 : 320;
+      const [minimum, limit] = {2: [24, 15], 3: [13, 12], 4: [16, 8]}[colCount];
       const demands = [];
+      const floors = [];
       for (let col = 0; col < colCount; col++) {
         const headerW = measureCellVisualWidth(rawHeader[col]);
         const bodyWs = rawBody
@@ -138,9 +141,14 @@
         const p85 = bodyWs.length
           ? bodyWs[Math.min(bodyWs.length - 1, Math.floor((bodyWs.length - 1) * 0.85))]
           : headerW;
-        demands.push(Math.pow(Math.max(headerW, p85, 4), 0.65));
+        const typical = Math.max(headerW, p85, 4);
+        demands.push(Math.pow(typical, 0.65));
+        // Budget 7px per half glyph plus cell padding. Ignore long outliers.
+        const longest = Math.max(typical, bodyWs.at(-1) || 0);
+        const label = longest <= limit ? longest : typical;
+        const labelPct = Math.ceil((label * 7 + (colCount === 2 ? 14 : 10)) * 100 / referenceWidth);
+        floors.push(label <= limit ? Math.max(minimum, labelPct) : minimum);
       }
-      const minPct = colCount === 4 ? 16 : 13;
       const locked = new Array(colCount).fill(false);
       let remainingPct = 100;
       let changed = true;
@@ -151,11 +159,12 @@
         for (let idx = 0; idx < colCount; idx++) {
           if (locked[idx]) continue;
           const share = (demands[idx] / freeSum) * remainingPct;
-          if (share < minPct) {
-            pcts[idx] = minPct;
+          if (share < floors[idx]) {
+            pcts[idx] = floors[idx];
             locked[idx] = true;
-            remainingPct -= minPct;
+            remainingPct -= floors[idx];
             changed = true;
+            break;
           }
         }
       }
@@ -167,10 +176,7 @@
       const rounded = pcts.map(value => Math.round(value));
       const diff = 100 - rounded.reduce((sum, value) => sum + value, 0);
       if (diff !== 0) {
-        let maxIdx = 0;
-        for (let idx = 1; idx < colCount; idx++) {
-          if (rounded[idx] > rounded[maxIdx]) maxIdx = idx;
-        }
+        const maxIdx = freeIndices.reduce((best, idx) => rounded[idx] > rounded[best] ? idx : best);
         rounded[maxIdx] += diff;
       }
       return rounded;
@@ -178,6 +184,25 @@
 
     function formatTableCell(rawCell) {
       return inlineFormat(escapeHtml(rawCell.trim())).replace(/&lt;br\s*\/?&gt;/gi, '<br>');
+    }
+
+    function statusTableGroups(header, rows) {
+      if (header.length !== 3 || !/^(状态|调整状态)$/.test(header[2]) || rows.length < 4) return null;
+      const groups = new Map();
+      let previous = '';
+      for (const row of rows) {
+        if (row.length !== 3 || !row[0]) return null;
+        const status = row[2].replace(/^\*\*([一-鿿]{1,6})\*\*$/, '$1');
+        if (!/^[一-鿿]{1,6}$/.test(status)) return null;
+        if (status !== previous) {
+          // Never reorder interleaved statuses or create a heading for every row.
+          if (groups.has(status) || groups.size === 4) return null;
+          groups.set(status, []);
+          previous = status;
+        }
+        groups.get(status).push(row.slice(0, 2));
+      }
+      return groups.size * 2 <= rows.length ? groups : null;
     }
 
     function parseTable(block, attributes) {
@@ -196,7 +221,10 @@
       });
       const rawHeader = rawRows[0];
       const rawBody = rawRows.slice(2);
-      const colWidths = computeTableColumnWidths(rawHeader, rawBody);
+      const groups = delimiters.length === 3 && statusTableGroups(rawHeader, rawBody);
+      const header = groups ? rawHeader.slice(0, 2) : rawHeader;
+      // Measure once across all groups so corresponding columns stay aligned.
+      const colWidths = computeTableColumnWidths(header, rawBody);
       const colgroup = colWidths
         ? `<colgroup>${colWidths.map(w => `<col style="width:${w}%;" />`).join('')}</colgroup>`
         : '';
@@ -204,9 +232,22 @@
         const align = alignments[idx] || 'left';
         const widthAttr = colWidths && colWidths[idx] ? ` data-col-width="${colWidths[idx]}%"` : '';
         const widthStyle = colWidths && colWidths[idx] ? `width:${colWidths[idx]}%;` : '';
-        return `<${tag} data-align="${align}"${widthAttr} style="${widthStyle}text-align:${align};vertical-align:middle;">${formatTableCell(cell)}</${tag}>`;
+        let style = '';
+        if (groups) {
+          const face = tag === 'th' ? 'background:#f0f5f4;color:#4c6260;font-weight:600;font-size:13px;'
+            : 'border-bottom:1px solid #e3eae8;font-size:14px;' + (idx ? 'color:#273331;' : 'color:#087e68;font-weight:600;');
+          style = `box-sizing:border-box;line-height:1.55;padding:9px 3px;overflow-wrap:anywhere;${face}`;
+        }
+        return `<${tag} data-align="${align}"${widthAttr} style="${style}${widthStyle}text-align:${align};vertical-align:middle;">${formatTableCell(cell)}</${tag}>`;
       }).join('');
-      return `<table ${attributes}>${colgroup}<thead><tr>${renderCells(rawHeader, 'th')}</tr></thead><tbody>${rawBody.map(r => `<tr>${renderCells(r, 'td')}</tr>`).join('')}</tbody></table>`;
+      const table = (rows, attrs) => `<table ${attrs}>${colgroup}<thead><tr>${renderCells(header, 'th')}</tr></thead><tbody>${rows.map(r => `<tr>${renderCells(r, 'td')}</tr>`).join('')}</tbody></table>`;
+      if (!groups) return table(rawBody, attributes);
+      const unit = /^(公司|企业)(名称|简称)?$/.test(header[0]) ? '家' : '项';
+      const sections = Array.from(groups, ([status, rows]) => {
+        const title = `<p style="font-size:17px;font-weight:700;line-height:1.3;color:#087e68;border-left:4px solid #087e68;padding-left:9px;margin:24px 0 12px">${escapeHtml(status)} · ${rows.length} ${unit}</p>`;
+        return title + table(rows, 'style="width:100%;border-collapse:collapse;table-layout:fixed;margin:0;border:0;letter-spacing:0"');
+      });
+      return `<div ${attributes} data-status-list>${sections.join('')}</div>`;
     }
 
     function blockquoteToHtml(block, attributes) {

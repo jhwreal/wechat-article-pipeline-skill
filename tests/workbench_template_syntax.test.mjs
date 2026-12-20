@@ -64,7 +64,9 @@ test('WeChat rich copy preserves semantic tables', () => {
     template,
     /root\.querySelectorAll\('table'\)\.forEach\(table => \{[\s\S]*?table\.replaceWith\(p\)/,
   );
-  assert.match(template, /setStyle\('table', 'width:100%; border-collapse:collapse;/);
+  assert.match(template, /table\.setAttribute\('style', `width:100%; border-collapse:collapse;/);
+  assert.match(template, /table\.querySelectorAll\('colgroup'\).*group\.remove\(\)/);
+  assert.match(template, /if \(table\.closest\('\[data-status-list\]'\)\) return;/);
 });
 
 

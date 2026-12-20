@@ -15,6 +15,12 @@ Use this file for article voice, focus marks, and visual direction. Do not use i
 - Use bullets only when they improve scanning.
 - Avoid report, paper, marketing-page, and formal PR prose unless requested.
 
+## Mobile tables
+
+- Use short labels and concrete product or service names when drafting a directory. Aim for 8–14 Chinese characters per description. Keep full names, suffixes, figures and qualifications. Put shared context and dated changes beside the table.
+- For a status list, write three Markdown columns such as 公司名称 | 主营业务 | 状态. Keep related rows together when order permits. The workbench and WeChat renderer promote consecutive short statuses to counted headings and share widths across groups. Interleaved statuses stay in place.
+- When only formatting supplied text, preserve every description. Allow wrapping instead of truncating, reordering or silently rewriting cells.
+
 ## Secretary Mode
 
 Trigger only when the user explicitly says `打开秘书模式`. Treat the mode name as internal: do not print a "秘书模式" heading, label, or explanation in the article unless the user asks.
