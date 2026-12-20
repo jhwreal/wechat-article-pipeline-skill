@@ -26,7 +26,6 @@ import build_wechat_article_workbench as workbench_builder
 from atomic_files import locked_file, atomic_write_json, atomic_write_text, manifest_fingerprint
 import publish_run_state as run_state
 import wechat_account_config as account_config
-import wechat_video
 from article_identity import validate_source_freshness
 
 
@@ -700,36 +699,6 @@ def upload_body_images(content_html: str, access_token: str) -> tuple[str, list[
     return DATA_IMAGE_RE.sub(replace, content_html), uploads
 
 
-def upload_video(
-    path: Path, poster: Path, title: str, records: list[dict], *,
-    access_token: str, out: Path, run: dict[str, Any],
-) -> None:
-    item = records[-1]
-    normalized = normalize_body_image(LocalImage(poster, "image/png"))
-    try:
-        response = api_post_multipart("/cgi-bin/media/uploadimg", {}, {"media": normalized}, access_token)
-        item["poster"] = wechat_video.poster_url(response["url"])
-    finally:
-        cleanup_temp_image(normalized)
-    run["video_uploads"] = records
-    item["status"] = "uploading"
-    run_state.checkpoint(out, run)
-    metadata = {"title": title, "introduction": title}
-    result = api_post_multipart(
-        "/cgi-bin/material/add_material?type=video",
-        {"description": json.dumps(metadata, ensure_ascii=False)},
-        {"media": LocalImage(path, "video/mp4")}, access_token,
-    )
-    item.update(media_id=result["media_id"], status="uploaded")
-    run_state.checkpoint(out, run)
-    detail = api_post_json("/cgi-bin/material/get_material", {"media_id": item["media_id"]}, access_token)
-    vid = detail.get("vid")
-    if not isinstance(vid, str) or not wechat_video.VID.fullmatch(vid):
-        raise ValueError("微信未返回可用 vid，素材 ID 已记录，请检查素材状态，勿重复上传")
-    item.update(vid=vid, status="ready")
-    run_state.checkpoint(out, run)
-
-
 def upload_cover(manifest: dict[str, Any], access_token: str) -> dict[str, str]:
     cover = manifest.get("wechat_cover") or manifest.get("cover") or {}
     src = str(cover.get("src") or "").strip()
@@ -911,17 +880,12 @@ def validate_manifest(manifest: dict[str, Any], content_html: str) -> dict[str, 
         content_html,
     )
     validate_draft_html_safety(safety_html)
-    try:
-        wechat_video.validate_slots(content_html, manifest.get("videos", []))
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
     table_count = len(re.findall(r"<table\b", content_html, re.I))
     return {
         "title": title,
         "digest_length": len(digest),
         "content_html_length": len(content_html),
         "body_data_image_count": len(body_image_sources),
-        "video_count": len(manifest.get("videos", [])),
         "table_count": table_count,
         "cover_is_data_uri": True,
         "draft_html_mode": "paragraph_and_table_safe",
@@ -1060,8 +1024,7 @@ def create_draft(payload: dict[str, Any], access_token: str) -> str:
     return str(resp["media_id"])
 
 
-def verify_draft(media_id: str, expected_title: str, access_token: str,
-                 expected_videos: list[str] | None = None) -> dict[str, Any]:
+def verify_draft(media_id: str, expected_title: str, access_token: str) -> dict[str, Any]:
     resp = api_post_json("/cgi-bin/draft/get", {"media_id": media_id}, access_token)
     articles = (resp.get("news_item") or resp.get("articles") or [])
     if not isinstance(articles, list) or not articles:
@@ -1075,12 +1038,9 @@ def verify_draft(media_id: str, expected_title: str, access_token: str,
             f"({returned_title!r} != {expected_title!r})."
         )
     returned_content = str(first.get("content", "")) if isinstance(first, dict) else ""
-    if expected_videos:
-        wechat_video.verify(returned_content, expected_videos)
     table_count = len(re.findall(r"<table\b", returned_content, re.I))
     return {
         "verified": True,
-        "video_count": len(expected_videos or []),
         "title": returned_title,
         "article_count": len(articles) if isinstance(articles, list) else 0,
         "table_count": table_count,
@@ -1093,12 +1053,8 @@ def verify_draft_preserves_tables(
     expected_title: str,
     access_token: str,
     expected_table_count: int,
-    expected_videos: list[str] | None = None,
 ) -> dict[str, Any]:
-    if expected_videos:
-        result = verify_draft(media_id, expected_title, access_token, expected_videos)
-    else:
-        result = verify_draft(media_id, expected_title, access_token)
+    result = verify_draft(media_id, expected_title, access_token)
     actual_table_count = int(result.get("table_count", 0))
     if actual_table_count != expected_table_count:
         raise RuntimeError(
@@ -1417,12 +1373,6 @@ def resume_publish_run(
         raise SystemExit(f"--resume requires an existing --out result: {out}")
     run = read_json(out)
     media_id = validate_resume_receipt(out, run, args.manifest, account)
-    if manifest.get("videos") and (
-        not operation_requested(run, "verify_draft")
-        or [item.get("sha256") for item in run.get("video_uploads", [])]
-        != [clip["sha256"] for clip in manifest["videos"]]
-    ):
-        raise SystemExit("Cannot resume: missing or mismatched video receipt.")
     preview_args, stored_env_file = validate_resume_side_effect_parameters(run, args, env_file)
 
     preview_state = operation_state_value(run, "send_preview")
@@ -1454,7 +1404,6 @@ def resume_publish_run(
                 validation["title"],
                 access_token,
                 validation["table_count"],
-                [item["vid"] for item in run.get("video_uploads", [])],
             ),
         )
     if operation_requested(run, "send_preview") and operation_state_value(run, "send_preview") != "succeeded":
@@ -1497,8 +1446,6 @@ def create_publish_run(
         validate_source_freshness(manifest)
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
-    if manifest.get("videos"):
-        args.verify_draft = True
     validate_new_run_side_effect_parameters(args, manifest, account, env_file)
     run = run_state.new_publish_run(
         base_result,
@@ -1509,14 +1456,6 @@ def create_publish_run(
     access_token = get_access_token(args, config, account)
     if args.check_draft_switch:
         run["draft_switch"] = check_or_open_draft_switch(access_token, args.open_draft_switch)
-    if manifest.get("videos"):
-        def upload(path: Path, poster: Path, title: str, records: list[dict]) -> None:
-            upload_video(path, poster, title, records, access_token=access_token, out=out, run=run)
-
-        try:
-            content_html, run["video_uploads"] = wechat_video.render(content_html, manifest["videos"], upload)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
     uploaded_content_html, body_uploads = upload_body_images(content_html, access_token)
     cover_upload = upload_cover(manifest, access_token)
     crop_values = manifest_cover_crop_values(manifest, int(cover_upload["width"]), int(cover_upload["height"]))
@@ -1571,7 +1510,6 @@ def create_publish_run(
                 validation["title"],
                 access_token,
                 validation["table_count"],
-                [item["vid"] for item in run.get("video_uploads", [])],
             ),
         )
     if args.send_preview:
@@ -1655,11 +1593,6 @@ def main() -> None:
             "issue": issue_metadata[2],
         }
     if dry_run:
-        if manifest.get("videos"):
-            try:
-                content_html, _ = wechat_video.render(content_html, manifest["videos"])
-            except ValueError as exc:
-                raise SystemExit(str(exc)) from exc
         cover_src = str(((manifest.get("wechat_cover") or manifest.get("cover")) or {}).get("src", ""))
         cover_image = decode_data_image(cover_src, "png")
         try:

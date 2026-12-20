@@ -11,7 +11,6 @@ from typing import Any
 
 import build_wechat_article_workbench as builder
 import wechat_account_config as account_config
-import wechat_video
 from article_core import extract_title, require_title
 from article_identity import compute_source_fingerprint, source_markdown_receipt
 from atomic_files import atomic_write_json
@@ -122,8 +121,6 @@ def resolve_author(args: argparse.Namespace, env_file: Path, account: dict[str, 
 
 
 def strip_markdown(text: str) -> str:
-    if "!video[" in text:
-        text = "\n".join(line for line in text.splitlines() if not wechat_video.BLOCK.fullmatch(line.strip()))
     text = IMAGE_RE.sub("", text)
     text = re.sub(r"```.*?```", "", text, flags=re.S)
     text = re.sub(r"`([^`]+)`", r"\1", text)
@@ -502,18 +499,11 @@ def split_markdown_blocks(markdown: str) -> list[str]:
     return blocks
 
 
-def markdown_to_wechat_html(
-    markdown: str, *, video_dir: Path | None = None, videos: list[dict] | None = None,
-) -> str:
+def markdown_to_wechat_html(markdown: str) -> str:
     color = "#17b394"
     blocks = split_markdown_blocks(markdown)
     html_blocks: list[str] = []
     for block in blocks:
-        if not block.startswith("```") and re.search(r"(?m)^\s*!video\[", block):
-            if video_dir is None or videos is None:
-                raise ValueError("视频需要本地文章目录和发布清单")
-            html_blocks.append(wechat_video.snapshot(block, video_dir, videos))
-            continue
         table_html = markdown_table_html(block)
         if table_html:
             html_blocks.append(table_html)
@@ -654,15 +644,10 @@ def main() -> None:
     }
     env_file_manifest = str(args.env_file.expanduser())
 
-    videos: list[dict] = []
-    try:
-        content_html = inject_signature_html(
-            markdown_to_wechat_html(draft_markdown, video_dir=job_dir, videos=videos),
-            signature_label(job),
-        )
-        wechat_video.validate_slots(content_html, videos)
-    except (OSError, ValueError) as exc:
-        raise SystemExit(str(exc)) from exc
+    content_html = inject_signature_html(
+        markdown_to_wechat_html(draft_markdown),
+        signature_label(job),
+    )
     manifest = {
         "schema_version": 1,
         "workbench_refresh": {
@@ -713,8 +698,6 @@ def main() -> None:
         },
     }
 
-    if videos:
-        manifest["videos"] = videos
     source_state = parse_source_state_json(args.source_state_json)
     if source_state is not None:
         manifest["source_state"] = source_state

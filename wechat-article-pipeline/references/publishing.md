@@ -29,25 +29,6 @@ Known coverage:
 - The official selected-comment API is a later moderation action, not a draft setting: it requires a published `msg_data_id` and a concrete `user_comment_id`.
 - Final publishing is not part of the default flow.
 
-## 正文视频
-
-在用户指定的位置用独立段落引用本地 MP4，前后各留一个空行。文件放在 Markdown、任务 JSON 和工作台所在目录或其子目录，使用相对路径。只使用用户指定或已确认用于文章的视频。不要把视频写成图片语法或粘贴 iframe。
-
-```markdown
-先看这段实机演示。
-
-!video[雨夜送信](clips/demo.mp4)
-
-跑到邮筒旁就能交信。
-```
-
-- [微信永久素材接口](https://developers.weixin.qq.com/doc/subscription/api/material/permanent/api_addmaterial.html)支持 MP4，单个视频不超过 10 MB。超限先制作较小的副本，保留原片。只有视频稿件需要命令行 `ffmpeg`。图文封面仍按原流程提供。
-- 本地工作台按相对路径预览，移动工作台时保留视频目录结构。手工复制不含视频。头条和小红书需要另行插入，不能按微信的回执报告其他平台视频成功。
-- 按下文生成发布清单并 dry-run，确认 `validation.video_count` 与正文一致。清单内嵌 MP4 快照，属于私有文件。检查时会实际解码首帧，不联网。视频变化需重新打包。
-- 用户明确要求导入草稿后，脚本用首帧作播放器封面，通过 `media/uploadimg` 上传。通过 `material/add_material?type=video` 上传永久素材，再从 [get_material](https://developers.weixin.qq.com/doc/subscription/api/material/permanent/api_getmaterial.html) 取 `vid`。同一次执行按文件内容去重，多处引用依次保留。视频素材 ID、播放器 vid 和草稿 ID 各有用途，不能互换。
-- 仅受控模板可生成微信播放器。播放器标签和 `vid` 是实测可用的格式，官方草稿文档未承诺长期兼容。含视频时强制 [回读草稿](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_getdraft.html)，检查数量、顺序、ID、播放器与封面。回执的 `video_uploads` 按正文排列，`draft_verification.video_count` 表示保留数量。回读通过后仍建议在手机预览确认播放。
-- 若素材上传中断，先查回执和素材库，避免重复新增永久素材。已取得草稿 ID 但视频校验失败时保留草稿并停止，核实或修正后使用原清单和回执 `--resume` 重新验证。不要用新草稿掩盖失败。
-
 ## Local config
 
 For a shared workspace, bind the existing publisher env file in `<workspace>/.local/wechat-publisher-env.path` (one absolute path or `~/…`, no credentials). Keep the binding out of Git. Store article assets in `<workspace>/files/`. When explicitly overriding the binding, use the same path for packaging, manifest creation and publishing. A missing binding target must be fixed before continuing.

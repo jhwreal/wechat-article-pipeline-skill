@@ -7,8 +7,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import wechat_video
-
 def compute_source_fingerprint(
     job: dict[str, Any],
     job_dir: Path,
@@ -73,9 +71,6 @@ def compute_source_fingerprint(
         digest.update(b"\0markdown-image\0")
         digest.update(str(path.resolve()).encode())
         digest.update(path.read_bytes())
-    for source in wechat_video.sources(str(job.get("article_markdown", ""))):
-        digest.update(b"\0markdown-video\0")
-        digest.update(wechat_video.read_clip(job_dir, source))
     return digest.hexdigest()
 
 
@@ -168,7 +163,7 @@ def validate_source_freshness(manifest: dict[str, Any]) -> dict[str, Any]:
     job = json.loads(job_path.read_text(encoding="utf-8"))
     expected = str(manifest.get("source_fingerprint") or "")
     if not expected or compute_source_fingerprint(job, job_path.parent) != expected:
-        raise ValueError("publish manifest is stale: source content or images changed; regenerate it (check video files too)")
+        raise ValueError("publish manifest is stale: source content or images changed; regenerate it")
     markdown_path = (Path(workbench).expanduser().resolve().with_suffix(".md") if workbench
                      else job_path.with_name(job_path.name.removesuffix(".job.json") + ".md"))
     receipt = source_markdown_receipt(job, job_path.parent, markdown_path)

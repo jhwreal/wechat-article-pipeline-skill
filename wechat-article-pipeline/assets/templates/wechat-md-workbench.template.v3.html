@@ -1995,9 +1995,6 @@
       );
       const warnings = [];
       const blockers = [];
-      if (root.querySelectorAll('video').length) {
-        warnings.push('本地视频仅随微信 API 上传，剪贴板不含视频，请在其他平台手动插入');
-      }
       if (!titleLength) blockers.push('Markdown 缺少一级标题（# 标题）');
       if (titleMax && titleLength > titleMax) {
         warnings.push(`标题 ${titleLength}/${titleMax} 字`);
@@ -2124,7 +2121,6 @@
       const preflight = evaluatePlatformReadiness(target);
       if (preflight.blockers.length) throw new Error(preflight.blockers.join('；'));
       const box = createClipboardBox(target);
-      box.querySelectorAll('video').forEach(video => (video.closest('figure') || video).remove());
       document.body.appendChild(box);
       try {
         const imageCount = box.querySelectorAll('img').length;
