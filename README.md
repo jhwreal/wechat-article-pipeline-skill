@@ -58,7 +58,7 @@ python3 wechat-article-pipeline/scripts/doctor_wechat_article_skill.py \
 
 以仓库中的 `wechat-article-pipeline/` 为唯一源码。更新前比较源码与安装目录，合并安装版独有的有效改动，再运行上述同步与 doctor 检查；不要直接覆盖尚未合并的安装版。同步排除本机 `.env`、账号篇号和缓存，不使用 `--delete` 清理运行目录。
 
-每次维护发布都更新 [CHANGELOG.md](CHANGELOG.md)，在 commit 正文写明问题、修改及验证结果，并为版本创建带说明的 annotated tag。详细说明保存在 `docs/releases/<tag>.md`，发布工作流会同步到 GitHub Release；已发布 tag 保留不移动。本次记录和回退方法见 [v1.9.9 发布说明](docs/releases/v1.9.9.md)。
+每次维护发布都更新 [CHANGELOG.md](CHANGELOG.md)，在 commit 正文写明问题、修改及验证结果，并为版本创建带说明的 annotated tag。详细说明保存在 `docs/releases/<tag>.md`，发布工作流会同步到 GitHub Release；已发布 tag 保留不移动。本次记录和回退方法见 [v2.0.0 发布说明](docs/releases/v2.0.0.md)。
 
 发布后的说明勘误以新提交记录。当安装包源码与当前版本标签一致时，`main` 的测试通过后会自动同步对应的 Release 说明，不替换标签或安装包；源码变化需要发布新版本。
 
@@ -271,8 +271,8 @@ https://developers.weixin.qq.com/platform
 
 ## 七、版本说明
 
-- **未发布**｜优化手机表格列宽和状态分组。支持 Agy 通过内置浏览器上传本地视频并插入微信草稿。
-- `V 1.9.9（当前版本）`：写作风格学习拆成精简规则文件和只追加的复盘日志，写作时只读规则；新增日志计数脚本，待汇总满 50 条提醒整体汇总。详见 [发布说明](docs/releases/v1.9.9.md)。
+- `V 2.0.0（当前版本）` 优化手机表格排版，按内容分配列宽，将连续重复的状态自动提取为分组标题。支持 Antigravity（Agy）通过内置浏览器上传本地 MP4，并插入微信草稿的指定位置。详见 [发布说明](docs/releases/v2.0.0.md)。
+- `V 1.9.9`：写作风格学习拆成精简规则文件和只追加的复盘日志，写作时只读规则；新增日志计数脚本，待汇总满 50 条提醒整体汇总。详见 [发布说明](docs/releases/v1.9.9.md)。
 - `V 1.9.8`：Codex 与 Antigravity 共用公众号篇号配置，小红书增加图片、草稿重开和发布设置核验。详见 [发布说明](docs/releases/v1.9.8.md)。
 - `V 1.9.7`：修复仅改配图配置后重新打包仍误报保存冲突的问题，区分版本冲突与服务断开，保留外部改稿保护。详见 [发布说明](docs/releases/v1.9.7.md)。
 - `V 1.9.6`：微信复制从题图开始，排除文章总标题，保留原创篇号和正文小标题；预览与源稿仍保留标题。详见 [发布说明](docs/releases/v1.9.6.md)。
@@ -348,7 +348,7 @@ python3 wechat-article-pipeline/scripts/doctor_wechat_article_skill.py \
 
 Restart or refresh Codex after installing.
 
-Maintain the repository skill as the source of truth: compare the installed copy first, merge valid local changes, then synchronize while preserving local credentials, issue counters, and caches. Record each release in [CHANGELOG.md](CHANGELOG.md), explain problems and validation in commit bodies, and create an annotated tag without moving existing tags. Versioned notes in `docs/releases/<tag>.md` are published to GitHub Releases. See the [v1.9.1 notes](docs/releases/v1.9.1.md) for the fix-to-commit map and rollback guidance.
+Maintain the repository skill as the source of truth: compare the installed copy first, merge valid local changes, then synchronize while preserving local credentials, issue counters, and caches. Record each release in [CHANGELOG.md](CHANGELOG.md), explain problems and validation in commit bodies, and create an annotated tag without moving existing tags. Versioned notes in `docs/releases/<tag>.md` are published to GitHub Releases. See the [v2.0.0 notes](docs/releases/v2.0.0.md) for upgrade and rollback guidance.
 
 ### Claude Code
 
@@ -553,8 +553,8 @@ WeChat's official permanent video API (`add_material?type=video`) yields `apiv_`
 
 ## 7. Release Notes
 
-- **Unreleased** — Improved mobile table widths and status grouping. Agy can now upload local videos and insert them into WeChat drafts using its built-in browser.
-- `V 1.9.9 (current version)`: Split style learning into a short rules file and an append-only review log; agents read only the rules while writing, and a log counter reminds the user to consolidate after 50 pending entries. See [release notes](docs/releases/v1.9.9.md).
+- `V 2.0.0 (current version)` — Mobile tables adapt column widths to the content and group consecutive status labels under headings. Antigravity (Agy) can use its built-in browser to upload local MP4 files and insert them at the intended positions in WeChat drafts. See the [release notes](docs/releases/v2.0.0.md).
+- `V 1.9.9`: Split style learning into a short rules file and an append-only review log; agents read only the rules while writing, and a log counter reminds the user to consolidate after 50 pending entries. See [release notes](docs/releases/v1.9.9.md).
 - `V 1.9.8`: Shares publisher settings across agent installations and verifies Xiaohongshu images, reopened drafts and submission settings. See [release notes](docs/releases/v1.9.8.md).
 - `V 1.9.7`: Fix false save conflicts after image-metadata-only rebuilds, distinguish version conflicts from disconnected services, and preserve external-edit protection. See [release notes](docs/releases/v1.9.7.md).
 - `V 1.9.6`: WeChat copy starts at the cover and excludes the article title while preserving the signature and body headings. Preview and source keep the title. See [release notes](docs/releases/v1.9.6.md).
