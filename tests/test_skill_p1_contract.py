@@ -670,6 +670,10 @@ class SkillP1ContractTest(unittest.TestCase):
             "40164",
             "ui_driver",
             "wechat-video-result.json",
+            "禁止仅按标题或更新时间选稿",
+            "同名草稿无法唯一确认",
+            "已确认插入的同一视频直接跳过",
+            "重新打开同一草稿",
             "不依赖外部 Chrome DevTools MCP",
         ):
             self.assertIn(phrase, video_guide)

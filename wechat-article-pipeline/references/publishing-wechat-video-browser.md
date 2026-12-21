@@ -42,7 +42,7 @@
    - 使用 `postprocess_wechat_article.py --no-focus-marking --publish-manifest` 生成 `<workspace>/files/<slug>.publish-manifest.json`（临时 HTML 与 job 写入支持目录），默认沿用 `<workspace>/.local/wechat-publisher-env.path` 绑定的权威 `.env`。
    - 按 [publishing.md](publishing.md) 先执行本地 dry-run，再执行实网 `--create-draft --check-draft-switch --verify-draft`。
    - **IP 白名单硬熔断**：若返回 `40164` / `WECHAT_IP_WHITELIST_BLOCKED`，立即停止整条流程（不得继续上传视频或跨平台同步），回报出口 IP，待用户加白确认后再重试。
-   - 成功后记录 `draft_media_id`、文章标题、目标公众号名称和已消耗的原创篇号，进入阶段 2。
+   - 成功后立即将 `draft_media_id`、文章标题、目标公众号名称、原创篇号（如有）和视频锚点写入本次视频回执，再进入阶段 2。
 
 ## 阶段 2：内置浏览器上传视频至公众号素材库
 
@@ -60,8 +60,10 @@
 ## 阶段 3：打开草稿、按锚点插回视频并保存复核
 
 1. **打开阶段 1 创建的草稿**：
-   - 在同一内置浏览器会话中进入 **内容管理 → 草稿箱**，按精确标题找到刚刚由 API 创建的最新草稿并打开编辑页。
+   - 首次插入和中断恢复都要先核对当前公众号和阶段 1 的建稿回执。进入 **内容管理 → 草稿箱**，用完整标题筛选候选稿，禁止仅按标题或更新时间选稿。
+   - 若界面显示可与 `draft_media_id` 直接比对的标识，必须一致。核对原创篇号（如有）、正文和每个视频的前后锚点，确认锚点成对、顺序正确且位置唯一。遇到同名草稿无法唯一确认、标识不符或正文已变更时，停止写入并请用户确认目标稿件。
 2. **按锚点逐个插入视频**：
+   - 恢复时先查看各锚点之间已有的视频。已确认插入的同一视频直接跳过，遇到不明视频或素材身份不确定时停止写入。不得仅凭本地记录重复插入。
    - 在正文编辑器中定位 `before_paragraph` 与 `after_paragraph`，将光标放到两段之间的独立空行上（不得改写原正文文字，不得破坏前后段落格式）。
    - 点击工具栏 **视频**，从素材库视频选择器中按 `video_title`、时长和上传时间选中刚上传的视频，点击 **确定** 插入视频播放器卡片。
    - 若视频刚保存仍处于短暂 `转码中` 状态尚不可选，稍等片刻刷新选择器列表；若平台明确限制未过审视频不可选用或报错，如实停止并回报状态，不得误选其他视频凑数。
@@ -71,16 +73,16 @@
    - 验证以下四项后才可判定完成：
      1. 出现保存成功反馈（绿色「已保存」提示或底部状态栏显示最新 `HH:mm 已保存` 与正文字数）。
      2. 左侧「历史版本」出现本次 `网页版 · 手动保存` 记录。
-     3. 滚动编辑器使每个已插入的视频播放器与前后锚点段落完整同屏可见，并留存截图。
+     3. 按上述规则重新打开同一草稿，核对视频数量，滚动编辑器使每个已插入的视频播放器与前后锚点段落完整同屏可见，并留存截图。
      4. 主 Agent 必须亲自读取宿主返回的最终截图核验排版与视频位置，不得仅凭子代理文字汇报宣称成功。
 
 ## 可审计结果记录与中断恢复
 
-在 `<workspace>/files/<slug>.wechat-video-result.json` 中记录本次视频上传与插稿回执：
+在 `<workspace>/files/<slug>.wechat-video-result.json` 中记录本次视频上传与插稿回执。每次保存素材、保存草稿和重新打开核验后更新回执，未核验的字段保持待确认。
 
 - `ui_driver`: 固定为 `browser-subagent`
 - `browser_backend`: 固定为 `built-in`
-- `account_name`、`draft_media_id`、`title`
+- `account_name`、`draft_media_id`、`title`、`original_issue`（如有）
 - `videos`: 数组，每项包含 `local_path`、`video_title`、`vid`（如 `wxv_...`）、`before_paragraph`、`after_paragraph`、`inserted`（`true`/`false`）
 - `draft_saved`: `true`/`false`、`saved_at`、`verified_screenshot`
 

@@ -21,7 +21,9 @@ wechat-article-pipeline/
 - 输出可持续编辑的本地 HTML 工作台，可将修改写回 Markdown、HTML 和发布数据；同一份 Markdown 可切换微信、头条、小红书三种可视化预览，页面只挂载当前预览，并用一个随平台切换的主按钮复制当前格式
 - 复制前显示标题长度、标题层级、图片数量和平台准备状态；头条缺少有效托管回执时回退内嵌原图，原图读取或小红书图片转码失败时会在写入剪贴板前停止
 - 支持无配图排版、只补缺失图片、单张图片重做，以及只修改标题、正文或配图等增量处理路径
-- 可通过微信官方 API 上传正文图片、上传封面素材、创建并验证草稿；中断后可保留进度继续处理，并可在成功创建新草稿后安全递增原创篇号；在 Antigravity（Agy）下遇到含本地 MP4 视频的文章时，可自动衔接内置浏览器将视频上传至公众号素材库并插回草稿对应位置保存
+- 手机表格排版会按内容分配 2 至 4 列的宽度。三列表格末列为“状态”或“调整状态”时，符合条件的连续重复状态会自动变成带数量的小标题，保留原文和行序
+- 通过微信官方 API 上传正文图片和封面，创建并验证草稿。中断后可继续处理，成功建稿后可自动递增原创篇号
+- 在支持内置浏览器的 Antigravity（Agy）中，可将本地 MP4 上传至公众号素材库，插入微信草稿的指定段落并保存
 - 可通过 Chrome + macOS 系统剪贴板同步今日头条和小红书长文草稿；两者优先复制语义化富文本，头条使用单级大标题，小红书保留两级标题与原始图片位置
 - 支持一次生成文章包后同步三平台草稿：微信使用官方 API，头条和小红书使用已登录 Chrome；统一状态文件支持部分成功后继续，草稿同步不会默认公开发布
 - 只有明确要求时才发送预览；不会自动发布或群发
@@ -269,6 +271,7 @@ https://developers.weixin.qq.com/platform
 
 ## 七、版本说明
 
+- **未发布**｜优化手机表格列宽和状态分组。支持 Agy 通过内置浏览器上传本地视频并插入微信草稿。
 - `V 1.9.9（当前版本）`：写作风格学习拆成精简规则文件和只追加的复盘日志，写作时只读规则；新增日志计数脚本，待汇总满 50 条提醒整体汇总。详见 [发布说明](docs/releases/v1.9.9.md)。
 - `V 1.9.8`：Codex 与 Antigravity 共用公众号篇号配置，小红书增加图片、草稿重开和发布设置核验。详见 [发布说明](docs/releases/v1.9.8.md)。
 - `V 1.9.7`：修复仅改配图配置后重新打包仍误报保存冲突的问题，区分版本冲突与服务断开，保留外部改稿保护。详见 [发布说明](docs/releases/v1.9.7.md)。
@@ -312,7 +315,9 @@ wechat-article-pipeline/
 - Persistent local HTML workbench editing that can write changes back to Markdown, HTML, and publishing data, with lazy switchable WeChat, Toutiao, and Xiaohongshu previews plus one context-aware copy action
 - Pre-copy checks for title length, heading structure, image counts, and platform readiness, with hard stops before incomplete rich HTML reaches the clipboard
 - Incremental paths for no-image formatting, missing-image repair, single-image regeneration, and title/body/layout/image-only changes
-- Official API workflow for image upload, draft creation, and verification, with recoverable interrupted runs and safe original-issue increment after a new draft succeeds; under Antigravity (Agy), articles with local MP4 videos automatically chain into the built-in browser to upload videos to the WeChat material library, insert them at their target paragraphs in the draft, and save with visual verification
+- Mobile tables use content-based widths for two to four columns. In three-column tables ending in 状态 or 调整状态, eligible runs of repeated statuses become headings with counts. Cell text and row order are preserved.
+- The official WeChat API uploads images and covers, creates and verifies drafts, and supports resuming interrupted runs and incrementing the original issue number after successful creation.
+- Antigravity (Agy) can use its built-in browser to upload local MP4 files to the WeChat material library, insert them at the intended paragraphs, and save the draft.
 - Chrome + macOS system-clipboard draft delivery for Toutiao and Xiaohongshu long-form content, including platform-specific heading normalization
 - Resumable one-request three-platform draft sync: official API for WeChat, authenticated Chrome UI for Toutiao and Xiaohongshu; draft sync never implies public publishing
 - Preview is sent only when explicitly requested; publishing and mass sending are never automatic
@@ -548,6 +553,7 @@ WeChat's official permanent video API (`add_material?type=video`) yields `apiv_`
 
 ## 7. Release Notes
 
+- **Unreleased** — Improved mobile table widths and status grouping. Agy can now upload local videos and insert them into WeChat drafts using its built-in browser.
 - `V 1.9.9 (current version)`: Split style learning into a short rules file and an append-only review log; agents read only the rules while writing, and a log counter reminds the user to consolidate after 50 pending entries. See [release notes](docs/releases/v1.9.9.md).
 - `V 1.9.8`: Shares publisher settings across agent installations and verifies Xiaohongshu images, reopened drafts and submission settings. See [release notes](docs/releases/v1.9.8.md).
 - `V 1.9.7`: Fix false save conflicts after image-metadata-only rebuilds, distinguish version conflicts from disconnected services, and preserve external-edit protection. See [release notes](docs/releases/v1.9.7.md).
