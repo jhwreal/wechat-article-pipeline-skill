@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import html
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -340,6 +341,86 @@ def format_text_lines(lines: list[str]) -> str:
     return "<br>".join(inline_format(line.strip()) for line in lines)
 
 
+def _measure_cell_visual_width(raw_cell: str) -> int:
+    plain = re.sub(r"\*\*|==|`", "", raw_cell or "")
+    plain = re.sub(r"(^|\s)\*|\*(\s|$)", r"\1\2", plain).strip()
+    parts = [part.strip() for part in re.split(r"<br\s*/?>", plain, flags=re.I) if part.strip()]
+    if not parts:
+        return 2
+    widths = [sum(2 if ord(ch) > 255 else 1 for ch in part) for part in parts]
+    max_line = max(widths)
+    if len(parts) > 1:
+        return max(4, int(max_line * 1.15 + 0.5))
+    return max(2, widths[0])
+
+
+def _compute_table_column_widths(raw_header: list[str], raw_body: list[list[str]]) -> list[int] | None:
+    col_count = len(raw_header)
+    if col_count < 2 or col_count > 4:
+        return None
+    # Typical phone table width. Two-column lists have room to protect names on smaller screens.
+    reference_width = 288 if col_count == 2 else 320
+    minimum, limit = {2: (24, 15), 3: (13, 12), 4: (16, 8)}[col_count]
+    demands: list[float] = []
+    floors: list[int] = []
+    for col in range(col_count):
+        header_w = _measure_cell_visual_width(raw_header[col])
+        body_ws = sorted(_measure_cell_visual_width(row[col]) for row in raw_body)
+        p85 = body_ws[min(len(body_ws) - 1, int((len(body_ws) - 1) * 0.85))] if body_ws else header_w
+        typical = max(header_w, p85, 4)
+        demands.append(typical ** 0.65)
+        longest = max(typical, body_ws[-1] if body_ws else 0)
+        label = longest if longest <= limit else typical
+        label_pct = math.ceil((label * 7 + (14 if col_count == 2 else 10)) * 100 / reference_width)
+        floors.append(max(minimum, label_pct) if label <= limit else minimum)
+    locked = [False] * col_count
+    pcts = [0.0] * col_count
+    remaining = 100.0
+    changed = True
+    while changed:
+        changed = False
+        free_sum = sum(demands[i] for i in range(col_count) if not locked[i]) or 1
+        for i in range(col_count):
+            if locked[i]:
+                continue
+            share = (demands[i] / free_sum) * remaining
+            if share < floors[i]:
+                pcts[i] = float(floors[i])
+                locked[i] = True
+                remaining -= floors[i]
+                changed = True
+                break
+    free_indices = [i for i in range(col_count) if not locked[i]]
+    free_sum = sum(demands[i] for i in free_indices) or 1
+    for i in free_indices:
+        pcts[i] = (demands[i] / free_sum) * remaining
+    rounded = [int(v + 0.5) for v in pcts]
+    diff = 100 - sum(rounded)
+    if diff:
+        max_idx = max(free_indices, key=lambda i: rounded[i])
+        rounded[max_idx] += diff
+    return rounded
+
+
+def _status_table_groups(header: list[str], rows: list[list[str]]) -> dict[str, list[list[str]]] | None:
+    """Fold repeated trailing statuses only when the source order stays intact."""
+    if len(header) != 3 or header[2] not in {"状态", "调整状态"} or len(rows) < 4:
+        return None
+    groups: dict[str, list[list[str]]] = {}
+    previous = ""
+    for row in rows:
+        status = re.sub(r"^\*\*([一-鿿]{1,6})\*\*$", r"\1", row[2])
+        if not row[0] or not re.fullmatch(r"[一-鿿]{1,6}", status):
+            return None
+        if status != previous:
+            if status in groups or len(groups) == 4:
+                return None
+            groups[status] = []
+            previous = status
+        groups[status].append(row[:2])
+    return groups if len(groups) * 2 <= len(rows) else None
+
+
 def markdown_table_html(block: str) -> str | None:
     lines = [line.strip() for line in block.strip().splitlines() if line.strip()]
     if len(lines) < 2:
@@ -389,16 +470,47 @@ def markdown_table_html(block: str) -> str | None:
         else:
             alignments.append("left")
 
+    headings = [cell.strip() for cell in raw_rows[0]]
+    rows = [[cell.strip() for cell in row] for row in raw_rows[2:]]
+    groups = _status_table_groups(headings, rows)
+    if groups:
+        headings = headings[:2]
+    col_widths = _compute_table_column_widths(headings, rows)
+    # Keep widths inline: the draft sanitizer rejects colgroup and col.
+    def format_cell(raw_cell: str) -> str:
+        return re.sub(r"&lt;br\s*/?&gt;", "<br>", inline_format(raw_cell.strip()), flags=re.I)
+
     def render_row(cells: list[str], tag: str, base_style: str) -> str:
         rendered: list[str] = []
         for index, cell in enumerate(cells):
-            style = f"{base_style};text-align:{alignments[index]}"
-            rendered.append(f'<{tag} style="{style}">{inline_format(cell.strip())}</{tag}>')
+            width_part = f";width:{col_widths[index]}%" if col_widths else ""
+            style = base_style
+            if groups:
+                style = "box-sizing:border-box;line-height:1.55;padding:9px 3px;overflow-wrap:anywhere;vertical-align:middle"
+                if tag == "th":
+                    style += ";background:#f0f5f4;color:#4c6260;font-weight:600;font-size:13px"
+                else:
+                    style += ";border-bottom:1px solid #e3eae8;font-size:14px"
+                    style += ";color:#273331" if index else ";color:#087e68;font-weight:600"
+            style += f"{width_part};text-align:{alignments[index]}"
+            rendered.append(f'<{tag} style="{style}">{format_cell(cell)}</{tag}>')
         return "<tr>" + "".join(rendered) + "</tr>"
 
-    header = render_row(raw_rows[0], "th", TABLE_HEADER_STYLE)
-    body = "".join(render_row(row, "td", TABLE_CELL_STYLE) for row in raw_rows[2:])
-    return f'<table style="{TABLE_STYLE}"><thead>{header}</thead><tbody>{body}</tbody></table>'
+    header = render_row(headings, "th", TABLE_HEADER_STYLE)
+
+    def render_table(body_rows: list[list[str]], style: str) -> str:
+        body = "".join(render_row(row, "td", TABLE_CELL_STYLE) for row in body_rows)
+        return f'<table style="{style}"><thead>{header}</thead><tbody>{body}</tbody></table>'
+
+    if not groups:
+        return render_table(rows, TABLE_STYLE)
+    unit = "家" if re.fullmatch(r"(公司|企业)(名称|简称)?", headings[0]) else "项"
+    title_style = "font-size:17px;font-weight:700;line-height:1.3;color:#087e68;border-left:4px solid #087e68;padding-left:9px;margin:24px 0 12px"
+    table_style = "width:100%;border-collapse:collapse;table-layout:fixed;margin:0;border:0;letter-spacing:0"
+    return "".join(
+        paragraph(f"{html.escape(status)} · {len(group)} {unit}", title_style) + render_table(group, table_style)
+        for status, group in groups.items()
+    )
 
 
 def split_markdown_blocks(markdown: str) -> list[str]:

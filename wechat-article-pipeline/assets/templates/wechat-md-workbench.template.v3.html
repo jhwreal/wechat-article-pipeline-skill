@@ -438,10 +438,11 @@
     }
     .preview table:not(:has(tr > :nth-child(5))) th,
     .preview table:not(:has(tr > :nth-child(5))) td {
-      padding: 10px 8px;
+      padding: 8px 6px;
       white-space: normal;
       overflow-wrap: anywhere;
       word-break: normal;
+      vertical-align: middle;
     }
     .preview img {
       max-width: 100%;
@@ -1064,21 +1065,32 @@
       setStyle('h2', `width:fit-content; margin:30px auto 18px; font-size:19px; line-height:1.6; font-weight:700; color:#fff; background:${color}; padding:8px 20px; border-radius:7px; box-shadow:0 4px 10px rgba(15,23,42,.16); text-align:center;`);
       setStyle('h3', `width:fit-content; margin:24px 0 14px; font-size:17px; line-height:1.75; font-weight:700; color:#111827; padding:0 0 3px 10px; border-left:4px solid ${color}; border-bottom:1px dashed ${color};`);
       setStyle('h4', `margin:18px 0 10px; font-size:16px; line-height:1.75; font-weight:700; color:${color};`);
-      setStyle('p', `font-family:${safeFont}; margin:16px 8px; font-size:${size}px; line-height:1.75; color:#222; word-break:break-word;`);
+      setStyle('p:not([data-status-list] > p)', `font-family:${safeFont}; margin:16px 8px; font-size:${size}px; line-height:1.75; color:#222; word-break:break-word;`);
       setStyle('blockquote', `margin:18px 0; padding:14px 16px; background:#f7f8fa; border-left:4px solid ${color}; color:#3b4552; font-size:${size}px; line-height:1.75; border-radius:8px;`);
       setStyle('ul', `margin:16px 0; padding-left:1.5em; font-size:${size}px; line-height:1.75;`);
       setStyle('ol', `margin:16px 0; padding-left:1.5em; font-size:${size}px; line-height:1.75;`);
       setStyle('li', 'margin:8px 0;');
-      setStyle('table', 'width:100%; border-collapse:collapse; margin:18px 0; display:block; overflow-x:auto; border:1px solid #eaecf0;');
-      setStyle('thead', 'background:#f8fafc;');
-      setStyle('th', 'padding:10px 12px; border-bottom:1px solid #eaecf0; text-align:left; white-space:nowrap; font-size:14px;');
-      setStyle('td', 'padding:10px 12px; border-bottom:1px solid #eaecf0; text-align:left; white-space:nowrap; font-size:14px;');
       root.querySelectorAll('table').forEach(table => {
-        if (table.querySelector('tr > :nth-child(5)')) return;
-        table.setAttribute('style', 'width:100%; max-width:100%; table-layout:fixed; border-collapse:collapse; margin:18px 0; display:table; border:1px solid #eaecf0;');
+        // Widths are already inline. Keep WeChat export free of unsupported colgroup/col.
+        table.querySelectorAll('colgroup').forEach(group => group.remove());
+        if (table.closest('[data-status-list]')) return;
+        const wide = table.querySelector('tr > :nth-child(5)');
+        const layout = wide ? 'display:block; overflow-x:auto;' : 'max-width:100%; table-layout:fixed; display:table;';
+        table.setAttribute('style', `width:100%; border-collapse:collapse; margin:18px 0; border:1px solid #eaecf0; ${layout}`);
         table.querySelectorAll('th, td').forEach(cell => {
-          cell.setAttribute('style', 'padding:10px 8px; border-bottom:1px solid #eaecf0; text-align:left; white-space:normal; overflow-wrap:anywhere; word-break:normal; font-size:14px;');
+          const align = cell.getAttribute('data-align') || 'left';
+          const width = cell.getAttribute('data-col-width');
+          const widthPart = width ? ` width:${width};` : '';
+          const spacing = wide ? 'padding:10px 12px; white-space:nowrap;' : 'padding:8px 6px; white-space:normal; overflow-wrap:anywhere; word-break:normal;';
+          const background = cell.tagName === 'TH' ? 'background:#f8fafc;' : '';
+          cell.setAttribute('style', `${spacing} ${background} border-bottom:1px solid #eaecf0;${widthPart} text-align:${align}; vertical-align:middle; font-size:14px;`);
         });
+      });
+      // Source mapping and width metadata belong to the editable preview only.
+      root.querySelectorAll('table, th, td').forEach(element => {
+        for (const name of element.getAttributeNames()) {
+          if (name !== 'style') element.removeAttribute(name);
+        }
       });
       setStyle('img', 'max-width:100%; display:block; margin:0 auto; border-radius:8px;');
       root.querySelectorAll('p').forEach(p => {

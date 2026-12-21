@@ -12,7 +12,8 @@ function extract(name) {
   return template.slice(start, start + 1 + next);
 }
 const helpers = ['escapeHtml', 'isSafeMarkdownUrl', 'inlineFormat', 'getMarkdownBlocks',
-  'previewBlockAttributes', 'parseTable', 'blockquoteToHtml', 'markdownToHtml'];
+  'previewBlockAttributes', 'measureCellVisualWidth', 'computeTableColumnWidths',
+  'formatTableCell', 'statusTableGroups', 'parseTable', 'blockquoteToHtml', 'markdownToHtml'];
 const context = {};
 vm.createContext(context);
 vm.runInContext(helpers.map(extract).join('\n'), context);
@@ -40,4 +41,37 @@ test('escaped punctuation stays literal and inline code is not formatted', () =>
   assert.equal(context.inlineFormat(context.escapeHtml(String.raw`\`literal\``)), '&#96;literal&#96;');
   assert.equal(context.inlineFormat(context.escapeHtml(String.raw`\*literal\* **bold**`)), '&#42;literal&#42; <strong>bold</strong>');
   assert.equal(context.inlineFormat(context.escapeHtml('`f\\*\\*k **bold** [x](https://example.com)`')), '<code>f\\*\\*k **bold** [x](https://example.com)</code>');
+});
+
+test('compact tables distribute widths and preserve alignment and line breaks', () => {
+  const rendered = context.markdownToHtml('| A | 说明 |\n| :---: | ---: |\n| 1 | 示例<br>第二行 |');
+  assert.match(rendered, /data-align="center"/);
+  assert.match(rendered, /data-align="right"/);
+  assert.match(rendered, /示例<br>第二行/);
+  const widths = [...rendered.matchAll(/<th .*?data-col-width="(\d+)%"/g)].map(m => Number(m[1]));
+  assert.equal(widths[0] + widths[1], 100);
+  assert.ok(widths[1] > widths[0]);
+});
+
+test('grouped tables share widths, source mapping and complete descriptions', () => {
+  const source = cases.find(c => c.name === 'status-groups').markdown;
+  const rendered = context.markdownToHtml(source);
+  assert.equal(rendered.match(/data-source-block=/g).length, 1);
+  assert.equal(rendered.match(/<table /g).length, 2);
+  assert.equal(rendered.match(/<td /g).length, 8);
+  assert.match(rendered, /生产电池<br>仅限储能/);
+  const widths = [...rendered.matchAll(/<th .*?data-col-width="(\d+)%"/g)].map(m => Number(m[1]));
+  assert.deepEqual(widths.slice(0, 2), widths.slice(2));
+  assert.equal(widths[0] + widths[1], 100);
+  for (const input of [source.replace('状态', '评分'), source.replace('保留', ''), source.replace('保留', '[保留](ref)')]) {
+    assert.equal(context.markdownToHtml(input).match(/<td /g).length, 12);
+  }
+});
+
+test('short labels get space beside long text and wide tables retain fallback', () => {
+  const widths = context.computeTableColumnWidths;
+  assert.deepEqual([...widths(['公司', '业务', '备注'], [['六个字公司名', '简介'.repeat(30), '年内调出']])], [30, 49, 21]);
+  assert.deepEqual([...widths(['公司', '业务'], [['六个字公司名-W', '业务'.repeat(15)]])], [39, 61]);
+  assert.deepEqual([...widths(['甲', '乙', '丙', '丁'], [])], [25, 25, 25, 25]);
+  assert.equal(widths(['甲', '乙', '丙', '丁', '戊'], []), null);
 });

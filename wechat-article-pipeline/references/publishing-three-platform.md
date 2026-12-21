@@ -42,7 +42,7 @@ python3 <skill>/scripts/platform_delivery_state.py record \
 ## 顺序与门槛
 
 1. 本地包验证通过，保存最终 Markdown 指纹。
-2. 微信 API dry-run 通过后创建并验证草稿；成功回执自动把正文 HTTPS 图片地址写回工作台。
+2. 微信 API dry-run 通过后创建并验证草稿；成功回执自动把正文 HTTPS 图片地址写回工作台。若文章包含本地 MP4 视频且当前运行在 Antigravity 内置浏览器环境，立即按 [publishing-wechat-video-browser.md](publishing-wechat-video-browser.md) 上传 MP4 到公众号素材库并插回该草稿原位置后保存复核，再继续后续平台。
 3. 工作台选择头条格式。复制前检查必须显示可复制；缺少匹配当前正文和图片的完整托管回执时，工作台回退到原图内嵌复制。按本轮所选头条驱动一次复制和粘贴，只读核验后保存草稿。
 4. 工作台选择小红书格式。按本轮所选小红书驱动一次复制和粘贴，核验 H1/H2 和托管图片，暂存后从列表重新打开核实正文与图片。
 5. 三个结果都为 `verified` 后，总状态才是 `verified`。任何 `failed` 形成 `partial_failure`；任何可能已经提交但无法确认的结果形成 `unknown`，此时冻结写操作。

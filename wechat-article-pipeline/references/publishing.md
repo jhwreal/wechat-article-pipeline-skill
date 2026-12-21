@@ -6,7 +6,9 @@ Use this reference only when the user explicitly asks to push a generated articl
 
 ## Official API scope
 
-Use only official WeChat server APIs. Do not use private `mp.weixin.qq.com` backend endpoints and do not use Computer Use for the public account backend in this workflow.
+Use only official WeChat server APIs for text, body images, cover material, and draft creation. Do not use private `mp.weixin.qq.com` backend endpoints and do not use Computer Use for the public account backend in this workflow.
+
+Exception for local MP4 videos under Antigravity: official `add_material?type=video` yields `apiv_` assets that do not reliably enter WeChat's article-video review/selection flow. When an article includes local MP4 videos and runs under Antigravity (built-in Browser Subagent), first create the text + static-image draft through official APIs, then follow [publishing-wechat-video-browser.md](publishing-wechat-video-browser.md) to upload MP4s to 素材库 (`wxv_`), insert them into the API-created draft at their exact paragraph anchors, and save the draft (never publish).
 
 Relevant official docs:
 
@@ -201,3 +203,5 @@ The script performs:
 ## GIF 与手工插入图片
 
 正文中的相对路径图片必须在生成发布 manifest 时相对于 job 目录解析并内嵌，不能只处理 visual 占位符。GIF 不得静默转为首帧 JPEG；当前上传通道无法保留动画时必须明确阻断该上传，并保留工作台的手工原图复制能力。复制成功不代表目标编辑器已接收动画。
+
+如果源 Markdown 中的 GIF 对应本地源 MP4 视频（例如 `image/<slug>/source/*.mp4`），且当前在 Antigravity 内置浏览器环境下导入微信草稿箱：保留源 Markdown 与主工作台中的 GIF 不变，先在支持目录生成去除该 GIF 行的微信 API 专用清单并调用官方 API 建草稿，再按 [publishing-wechat-video-browser.md](publishing-wechat-video-browser.md) 通过内置浏览器将 MP4 上传至素材库并插回草稿原位置后保存。

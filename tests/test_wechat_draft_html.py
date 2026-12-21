@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import sys
 import tempfile
 import unittest
@@ -148,6 +149,31 @@ PROJECTS.md
             {"title": "标题", "digest": "摘要", "cover": {"src": PNG_1X1}},
             html,
         )
+
+    def test_grouped_status_tables_keep_text_and_column_widths(self) -> None:
+        rows = [
+            f"| 公司{i}-W | 说明{i}，只在指定日期生效 | {status} |"
+            for i, status in enumerate(["**新增**"] * 20 + ["保留"] * 30 + ["年内移出"] * 3)
+        ]
+        markdown = "| 公司 | 主业 | 状态 |\n| :---: | --- | --- |\n" + "\n".join(rows)
+        html = manifest_builder.markdown_to_wechat_html(markdown)
+        publisher.validate_draft_html_safety(html)
+        self.assertEqual(re.findall(r"<p [^>]*>([^<]+)</p>", html), ["新增 · 20 家", "保留 · 30 家", "年内移出 · 3 家"])
+        self.assertNotIn("<col", html)
+        self.assertEqual(re.findall(r">(公司[0-9]+-W)<", html), [f"公司{i}-W" for i in range(53)])
+        self.assertEqual(html.count("只在指定日期生效"), 53)
+        self.assertEqual(html.count("<td "), 106)
+        widths = [int(n) for n in re.findall(r'<th style="[^"]*width:(\d+)%', html)]
+        self.assertEqual(widths, widths[:2] * 3)
+        self.assertEqual(sum(widths[:2]), 100)
+        self.assertIn("text-align:center", html)
+
+    def test_column_floors_and_wide_table_fallback(self) -> None:
+        widths = manifest_builder._compute_table_column_widths
+        self.assertEqual(widths(["公司", "业务", "备注"], [["六个字公司名", "简介" * 30, "年内调出"]]), [30, 49, 21])
+        self.assertEqual(widths(["公司", "业务"], [["六个字公司名-W", "业务" * 15]]), [39, 61])
+        self.assertEqual(widths(["甲", "乙", "丙", "丁"], []), [25] * 4)
+        self.assertIsNone(widths(["甲"] * 5, []))
 
     def test_malformed_bold_wrapped_table_row_blocks_draft_generation(self) -> None:
         markdown = """| 路线 | Codex | Instinct |

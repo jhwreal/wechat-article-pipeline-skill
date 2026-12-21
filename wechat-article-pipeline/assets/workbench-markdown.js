@@ -106,17 +106,148 @@
       return `class="preview-block" data-source-line="${source.startLine}" data-source-end-line="${source.endLine}" data-source-start="${source.startOffset}" data-source-end="${source.endOffset}" data-source-block="${blockIndex}"`;
     }
 
+    function measureCellVisualWidth(rawCell) {
+      const plain = String(rawCell || '')
+        .replace(/\*\*|==|`/g, '')
+        .replace(/(^|\s)\*|\*(\s|$)/g, '$1$2')
+        .trim();
+      const parts = plain.split(/<br\s*\/?>/i).map(part => part.trim()).filter(Boolean);
+      const lineWidth = text => {
+        let width = 0;
+        for (const ch of text) {
+          width += ch.charCodeAt(0) > 255 ? 2 : 1;
+        }
+        return width;
+      };
+      if (!parts.length) return 2;
+      const widths = parts.map(lineWidth);
+      const maxLine = Math.max(...widths);
+      if (parts.length > 1) return Math.max(4, Math.round(maxLine * 1.15));
+      return Math.max(2, widths[0]);
+    }
+
+    function computeTableColumnWidths(rawHeader, rawBody) {
+      const colCount = rawHeader.length;
+      if (colCount < 2 || colCount > 4) return null;
+      const referenceWidth = colCount === 2 ? 288 : 320;
+      const [minimum, limit] = {2: [24, 15], 3: [13, 12], 4: [16, 8]}[colCount];
+      const demands = [];
+      const floors = [];
+      for (let col = 0; col < colCount; col++) {
+        const headerW = measureCellVisualWidth(rawHeader[col]);
+        const bodyWs = rawBody
+          .map(row => measureCellVisualWidth(row[col] || ''))
+          .sort((a, b) => a - b);
+        const p85 = bodyWs.length
+          ? bodyWs[Math.min(bodyWs.length - 1, Math.floor((bodyWs.length - 1) * 0.85))]
+          : headerW;
+        const typical = Math.max(headerW, p85, 4);
+        demands.push(Math.pow(typical, 0.65));
+        // Budget 7px per half glyph plus cell padding. Ignore long outliers.
+        const longest = Math.max(typical, bodyWs.at(-1) || 0);
+        const label = longest <= limit ? longest : typical;
+        const labelPct = Math.ceil((label * 7 + (colCount === 2 ? 14 : 10)) * 100 / referenceWidth);
+        floors.push(label <= limit ? Math.max(minimum, labelPct) : minimum);
+      }
+      const locked = new Array(colCount).fill(false);
+      let remainingPct = 100;
+      let changed = true;
+      const pcts = new Array(colCount).fill(0);
+      while (changed) {
+        changed = false;
+        const freeSum = demands.reduce((sum, value, idx) => sum + (locked[idx] ? 0 : value), 0) || 1;
+        for (let idx = 0; idx < colCount; idx++) {
+          if (locked[idx]) continue;
+          const share = (demands[idx] / freeSum) * remainingPct;
+          if (share < floors[idx]) {
+            pcts[idx] = floors[idx];
+            locked[idx] = true;
+            remainingPct -= floors[idx];
+            changed = true;
+            break;
+          }
+        }
+      }
+      const freeIndices = demands.map((_v, idx) => idx).filter(idx => !locked[idx]);
+      const freeSum = freeIndices.reduce((sum, idx) => sum + demands[idx], 0) || 1;
+      freeIndices.forEach(idx => {
+        pcts[idx] = (demands[idx] / freeSum) * remainingPct;
+      });
+      const rounded = pcts.map(value => Math.round(value));
+      const diff = 100 - rounded.reduce((sum, value) => sum + value, 0);
+      if (diff !== 0) {
+        const maxIdx = freeIndices.reduce((best, idx) => rounded[idx] > rounded[best] ? idx : best);
+        rounded[maxIdx] += diff;
+      }
+      return rounded;
+    }
+
+    function formatTableCell(rawCell) {
+      return inlineFormat(escapeHtml(rawCell.trim())).replace(/&lt;br\s*\/?&gt;/gi, '<br>');
+    }
+
+    function statusTableGroups(header, rows) {
+      if (header.length !== 3 || !/^(状态|调整状态)$/.test(header[2]) || rows.length < 4) return null;
+      const groups = new Map();
+      let previous = '';
+      for (const row of rows) {
+        if (row.length !== 3 || !row[0]) return null;
+        const status = row[2].replace(/^\*\*([一-鿿]{1,6})\*\*$/, '$1');
+        if (!/^[一-鿿]{1,6}$/.test(status)) return null;
+        if (status !== previous) {
+          // Never reorder interleaved statuses or create a heading for every row.
+          if (groups.has(status) || groups.size === 4) return null;
+          groups.set(status, []);
+          previous = status;
+        }
+        groups.get(status).push(row.slice(0, 2));
+      }
+      return groups.size * 2 <= rows.length ? groups : null;
+    }
+
     function parseTable(block, attributes) {
       const lines = block.trim().split('\n');
       if (lines.length < 2) return null;
-      const rows = lines
+      const rawRows = lines
         .map(line => line.trim())
         .filter(Boolean)
-        .map(line => line.replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => inlineFormat(escapeHtml(cell.trim()))));
-      if (!rows[1].every(cell => /^:?-{3,}:?$/.test(cell.replace(/<[^>]+>/g, '')))) return null;
-      const header = rows[0];
-      const body = rows.slice(2);
-      return `<table ${attributes}><thead><tr>${header.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+        .map(line => line.replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim()));
+      const delimiters = rawRows[1];
+      if (!delimiters.length || !delimiters.every(cell => /^:?-{3,}:?$/.test(cell))) return null;
+      const alignments = delimiters.map(cell => {
+        if (cell.startsWith(':') && cell.endsWith(':')) return 'center';
+        if (cell.endsWith(':')) return 'right';
+        return 'left';
+      });
+      const rawHeader = rawRows[0];
+      const rawBody = rawRows.slice(2);
+      const groups = delimiters.length === 3 && statusTableGroups(rawHeader, rawBody);
+      const header = groups ? rawHeader.slice(0, 2) : rawHeader;
+      // Measure once across all groups so corresponding columns stay aligned.
+      const colWidths = computeTableColumnWidths(header, rawBody);
+      const colgroup = colWidths
+        ? `<colgroup>${colWidths.map(w => `<col style="width:${w}%;" />`).join('')}</colgroup>`
+        : '';
+      const renderCells = (row, tag) => row.map((cell, idx) => {
+        const align = alignments[idx] || 'left';
+        const widthAttr = colWidths && colWidths[idx] ? ` data-col-width="${colWidths[idx]}%"` : '';
+        const widthStyle = colWidths && colWidths[idx] ? `width:${colWidths[idx]}%;` : '';
+        let style = '';
+        if (groups) {
+          const face = tag === 'th' ? 'background:#f0f5f4;color:#4c6260;font-weight:600;font-size:13px;'
+            : 'border-bottom:1px solid #e3eae8;font-size:14px;' + (idx ? 'color:#273331;' : 'color:#087e68;font-weight:600;');
+          style = `box-sizing:border-box;line-height:1.55;padding:9px 3px;overflow-wrap:anywhere;${face}`;
+        }
+        return `<${tag} data-align="${align}"${widthAttr} style="${style}${widthStyle}text-align:${align};vertical-align:middle;">${formatTableCell(cell)}</${tag}>`;
+      }).join('');
+      const table = (rows, attrs) => `<table ${attrs}>${colgroup}<thead><tr>${renderCells(header, 'th')}</tr></thead><tbody>${rows.map(r => `<tr>${renderCells(r, 'td')}</tr>`).join('')}</tbody></table>`;
+      if (!groups) return table(rawBody, attributes);
+      const unit = /^(公司|企业)(名称|简称)?$/.test(header[0]) ? '家' : '项';
+      const sections = Array.from(groups, ([status, rows]) => {
+        const title = `<p style="font-size:17px;font-weight:700;line-height:1.3;color:#087e68;border-left:4px solid #087e68;padding-left:9px;margin:24px 0 12px">${escapeHtml(status)} · ${rows.length} ${unit}</p>`;
+        return title + table(rows, 'style="width:100%;border-collapse:collapse;table-layout:fixed;margin:0;border:0;letter-spacing:0"');
+      });
+      return `<div ${attributes} data-status-list>${sections.join('')}</div>`;
     }
 
     function blockquoteToHtml(block, attributes) {
