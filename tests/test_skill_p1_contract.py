@@ -646,6 +646,38 @@ class SkillP1ContractTest(unittest.TestCase):
         self.assertNotIn("README.md", skill_md)
         self.assertNotIn("examples/", skill_md)
 
+    def test_antigravity_wechat_video_browser_handoff_contract(self) -> None:
+        skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        publishing = (SKILL_DIR / "references" / "publishing.md").read_text(encoding="utf-8")
+        three_platform = (SKILL_DIR / "references" / "publishing-three-platform.md").read_text(
+            encoding="utf-8"
+        )
+        video_guide = (
+            SKILL_DIR / "references" / "publishing-wechat-video-browser.md"
+        ).read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+        self.assertIn("publishing-wechat-video-browser.md", skill_md)
+        self.assertIn("publishing-wechat-video-browser.md", publishing)
+        self.assertIn("publishing-wechat-video-browser.md", three_platform)
+
+        for phrase in (
+            "apiv_",
+            "wxv_",
+            "browser_sandbox/uploads",
+            "保存为草稿",
+            "严禁点击「发表」",
+            "40164",
+            "ui_driver",
+            "wechat-video-result.json",
+            "不依赖外部 Chrome DevTools MCP",
+        ):
+            self.assertIn(phrase, video_guide)
+
+        self.assertIn("含视频文章自动导入（Antigravity 内置浏览器）", readme)
+        self.assertIn("Automatic Video Upload And Insertion (Antigravity Built-in Browser)", readme)
+        self.assertIn("publishing-wechat-video-browser.md", readme)
+
 
 if __name__ == "__main__":
     unittest.main()

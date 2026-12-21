@@ -21,7 +21,7 @@ wechat-article-pipeline/
 - 输出可持续编辑的本地 HTML 工作台，可将修改写回 Markdown、HTML 和发布数据；同一份 Markdown 可切换微信、头条、小红书三种可视化预览，页面只挂载当前预览，并用一个随平台切换的主按钮复制当前格式
 - 复制前显示标题长度、标题层级、图片数量和平台准备状态；头条缺少有效托管回执时回退内嵌原图，原图读取或小红书图片转码失败时会在写入剪贴板前停止
 - 支持无配图排版、只补缺失图片、单张图片重做，以及只修改标题、正文或配图等增量处理路径
-- 可通过微信官方 API 上传正文图片、上传封面素材、创建并验证草稿；中断后可保留进度继续处理，并可在成功创建新草稿后安全递增原创篇号
+- 可通过微信官方 API 上传正文图片、上传封面素材、创建并验证草稿；中断后可保留进度继续处理，并可在成功创建新草稿后安全递增原创篇号；在 Antigravity（Agy）下遇到含本地 MP4 视频的文章时，可自动衔接内置浏览器将视频上传至公众号素材库并插回草稿对应位置保存
 - 可通过 Chrome + macOS 系统剪贴板同步今日头条和小红书长文草稿；两者优先复制语义化富文本，头条使用单级大标题，小红书保留两级标题与原始图片位置
 - 支持一次生成文章包后同步三平台草稿：微信使用官方 API，头条和小红书使用已登录 Chrome；统一状态文件支持部分成功后继续，草稿同步不会默认公开发布
 - 只有明确要求时才发送预览；不会自动发布或群发
@@ -92,6 +92,12 @@ rsync -a --exclude=".env" --exclude=".env.lock" --exclude="__pycache__/" --exclu
 全局使用可将技能放入 `~/.gemini/config/skills/wechat-article-pipeline/`。多 Agent 共用同一项目时，在工作区的 `.local/wechat-publisher-env.path` 中只写一行已有权威 `.env` 的绝对路径（支持 `~/`），把该本机文件排除在版本控制之外。打包、生成清单和微信 API 默认共用它；显式传入的配置路径优先。
 
 头条和小红书分别按平台选择驱动。Antigravity App 单标签后端在同一标签交接，支持标签切换的 Chrome 后端可跨标签交接。按目标编辑器实际读回的内容验收；小红书草稿须重新打开核对。
+
+在 Antigravity（Agy）中导入**含本地视频的公众号草稿**时，支持全自动两段式处理，无需外部 Chrome DevTools MCP：
+
+1. 先通过微信官方 API 将文章正文、静态配图、封面与原创篇号导入草稿箱（若源稿使用 GIF 预览配对应源 MP4，会保留源稿与主工作台不变，仅在支持目录生成去除 GIF 的 API 专用清单）；
+2. 再通过 Antigravity **内置浏览器**自动把本地 MP4 上传至公众号「内容管理 → 素材库 → 视频」并保存（获取图文可用的正式 `wxv_` 视频素材）；
+3. 随后自动打开刚导入的草稿，按前后段落锚点将视频精准插入原位置，点击「保存为草稿」并截图验收（不会自动发表）。详见 [微信视频素材上传与草稿插回流程](wechat-article-pipeline/references/publishing-wechat-video-browser.md)。
 
 ### 其他 Agent
 
@@ -217,6 +223,15 @@ https://developers.weixin.qq.com/platform
 
 发送预览需要额外明确要求，并传入 `--send-preview` 及预览账号参数。正式发布/群发不属于默认自动化范围。
 
+### 含视频文章自动导入（Antigravity 内置浏览器）
+
+由于微信官方永久视频接口（`add_material?type=video`）上传的视频仅带 `apiv_` 前缀、不保证进入图文视频审核与选用流程，且正文图片接口不支持保留动画 GIF，在 **Antigravity（Agy）** 中遇到含本地 MP4 视频的文章时，skill 会自动执行以下链路：
+
+1. **官方 API 先建文本与图片草稿**：保留原 Markdown 与工作台不动，先通过微信官方 API 上传静态正文图、封面、标题、摘要与原创篇号并创建草稿。
+2. **内置浏览器上传视频到素材库**：将本地 MP4 暂存至内置浏览器上传目录，打开公众号后台「内容管理 → 素材库 → 视频」上传、填写标题、选择封面并点击「保存」（不点「保存并发表」），拿到正式 `wxv_` 视频素材。
+3. **打开草稿插回原位置并保存**：在同一内置浏览器会话中打开刚创建的草稿，按视频前后的唯一段落定位，从工具栏「视频」插入刚上传的视频卡片，点击「保存为草稿」（不点「发表」）。
+4. **截图复核与结果落盘**：确认出现「已保存」与最新历史版本记录，截图核验视频播放器位于目标两段之间，并写出 `<slug>.wechat-video-result.json`。全程不依赖外部 Chrome DevTools MCP；如运行环境没有内置浏览器，则在 API 建稿后停下并明确交付待补传的视频路径与位置。
+
 ## 五、仓库结构
 
 ```text
@@ -297,7 +312,7 @@ wechat-article-pipeline/
 - Persistent local HTML workbench editing that can write changes back to Markdown, HTML, and publishing data, with lazy switchable WeChat, Toutiao, and Xiaohongshu previews plus one context-aware copy action
 - Pre-copy checks for title length, heading structure, image counts, and platform readiness, with hard stops before incomplete rich HTML reaches the clipboard
 - Incremental paths for no-image formatting, missing-image repair, single-image regeneration, and title/body/layout/image-only changes
-- Official API workflow for image upload, draft creation, and verification, with recoverable interrupted runs and safe original-issue increment after a new draft succeeds
+- Official API workflow for image upload, draft creation, and verification, with recoverable interrupted runs and safe original-issue increment after a new draft succeeds; under Antigravity (Agy), articles with local MP4 videos automatically chain into the built-in browser to upload videos to the WeChat material library, insert them at their target paragraphs in the draft, and save with visual verification
 - Chrome + macOS system-clipboard draft delivery for Toutiao and Xiaohongshu long-form content, including platform-specific heading normalization
 - Resumable one-request three-platform draft sync: official API for WeChat, authenticated Chrome UI for Toutiao and Xiaohongshu; draft sync never implies public publishing
 - Preview is sent only when explicitly requested; publishing and mass sending are never automatic
@@ -360,6 +375,12 @@ Inside a workspace containing this repository, create `.agents/skills.json` at t
 For global discovery, install the skill in `~/.gemini/config/skills/wechat-article-pipeline/`. To share publisher settings between agents, put the absolute path of the existing authoritative env file (or a path starting with `~/`) on one line in the workspace's `.local/wechat-publisher-env.path`. Exclude this machine-local file from version control. Packaging, manifest generation and API delivery use this binding unless an explicit env path is supplied.
 
 Each platform has its own driver procedure. The Antigravity App's single-tab backend navigates within its own tab. Chrome backends that support switching tabs may retain the editor in a second tab. Verify the actual editor contents and reopen Xiaohongshu drafts before marking them verified.
+
+When importing **WeChat drafts that contain local MP4 videos** under Antigravity (Agy), the skill runs an automatic two-stage flow without external Chrome DevTools MCP:
+
+1. Create the text, static-image, cover, and original-issue draft through the official WeChat API (preserving the source Markdown and main workbench untouched when a GIF preview is paired with a local MP4);
+2. Use Antigravity's **built-in browser** to upload each local MP4 into WeChat `内容管理 → 素材库 → 视频` and save it as a real article-usable `wxv_` video material;
+3. Open the API-created draft in `草稿箱`, insert each video at its exact paragraph anchor, click `保存为草稿` (never publish), and verify via screenshot. See [WeChat video browser handoff](wechat-article-pipeline/references/publishing-wechat-video-browser.md).
 
 ### Other Agents
 
@@ -484,6 +505,15 @@ When importing a draft, the agent will:
 Draft delivery records important steps and remote results in a local result file. If the draft was created but a later verification, preview, or issue-number update fails, the remaining work can continue from the saved result instead of uploading assets again or creating another draft. If an interruption leaves the remote outcome unknowable, the workflow stops and reports the uncertainty rather than risking a duplicate draft.
 
 Preview sending requires a separate explicit request plus `--send-preview` and preview-account parameters. Final publishing and mass sending are out of scope by default.
+
+### Automatic Video Upload And Insertion (Antigravity Built-in Browser)
+
+WeChat's official permanent video API (`add_material?type=video`) yields `apiv_` assets that do not reliably enter WeChat's article-video review/selection flow, and body-image uploads cannot preserve animated GIFs. When an article includes local MP4 videos under **Antigravity (Agy)**, the skill automates the full draft pipeline:
+
+1. **Official API draft first**: keep the source Markdown and workbench intact, build a WeChat API manifest with text, static images, cover, and original issue, and create the draft via the official API.
+2. **Built-in browser video upload**: stage each local MP4 into the built-in browser upload sandbox, open `内容管理 → 素材库 → 视频` on `mp.weixin.qq.com`, upload, set the cover and title, and click `保存` (never `保存并发表`) to obtain an article-usable `wxv_` video.
+3. **Insert at target paragraph and save**: open the API-created draft in `草稿箱`, locate the exact insertion slot between the surrounding anchor paragraphs, insert the uploaded video from the toolbar picker, and click `保存为草稿` (never publish).
+4. **Verify and record**: confirm the saved status and history entry, visually verify the final screenshot showing the video between its surrounding paragraphs, and write `<slug>.wechat-video-result.json`. This requires no external Chrome DevTools MCP; on runtimes without a built-in browser, the workflow stops cleanly after API draft creation and hands off the MP4 paths and target positions.
 
 ## 5. Repository Layout
 
