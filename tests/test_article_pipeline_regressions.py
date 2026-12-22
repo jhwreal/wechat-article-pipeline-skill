@@ -403,6 +403,20 @@ class PipelineTest(unittest.TestCase):
         self.save(platformMode="toutiao")
         self.assertNotIn("data:image/gif", read(output)["content_html"])
 
+    def test_legacy_browser_anchors_match_visible_text_and_infer_only_an_isolated_gif(self):
+        plan = self.video_plan()
+        plan["videos"][0].pop("replaces_gif")
+        literal = chr(96)
+        mixed = MIXED.replace("第一段正文。", f"- **第一段**{literal}正文{literal}。")
+        static, entries = video.prepare_variant(mixed, plan)
+        self.assertEqual(entries[0]["replaces_gif"], PREVIEW)
+        self.assertNotIn(PREVIEW, static)
+        self.assertIn(f"**第一段**{literal}正文{literal}", static)
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            video.prepare_variant(mixed.replace("![演示]", "还有一段正文。\n\n![演示]"), plan)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            video.prepare_variant(mixed + "\n第一段正文。", plan)
+
     def test_multiple_videos_allow_an_explicit_mp4_and_preserve_order(self):
         plan = self.video_plan()
         second = self.images / "second.mp4"

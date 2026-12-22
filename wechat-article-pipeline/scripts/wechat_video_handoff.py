@@ -2,10 +2,38 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from article_core import image_matches, image_target
+from article_core import fenced_sections, image_matches, image_target
+
+
+def anchor_text(value: str) -> str:
+    # Browser receipts contain visible text. Keep punctuation, spacing and case exact.
+    return re.sub(r"\*\*|==|\x60+", "", value).strip()
+
+
+def anchor_lines(markdown: str) -> Iterator[tuple[int, int, str]]:
+    offset = 0
+    for literal, section in fenced_sections(markdown):
+        if literal:
+            offset += len(section)
+            continue
+        for line in section.splitlines(keepends=True):
+            end = offset + len(line)
+            if not line.lstrip().startswith("!["):
+                yield offset, end, anchor_text(line)
+            offset = end
+
+
+def unique_anchor(lines: list[tuple[int, int, str]], value: str) -> tuple[int, int]:
+    text = anchor_text(value)
+    matches = [(start, end) for start, end, line in lines if text in line]
+    if not text or len(matches) != 1 or sum(line.count(text) for _, _, line in lines) != 1:
+        raise ValueError("Both video anchors must be unique in the article")
+    return matches[0]
 
 
 def video_digest(path: Path) -> str:
@@ -25,6 +53,7 @@ def prepare_variant(markdown: str, plan: dict[str, Any]) -> tuple[str, list[dict
         raise ValueError("A WeChat video plan must contain 1 to 10 videos")
     videos = []
     images = list(image_matches(markdown))
+    lines = list(anchor_lines(markdown))
     previous_end = 0
     offset = 0
     parts = []
@@ -37,16 +66,21 @@ def prepare_variant(markdown: str, plan: dict[str, Any]) -> tuple[str, list[dict
         video = {key: entry[key].strip() for key in fields}
         if len(video["video_title"]) > 64:
             raise ValueError("Video title exceeds 64 characters")
-        before, after = video["before_paragraph"], video["after_paragraph"]
-        if markdown.count(before) != 1 or markdown.count(after) != 1:
-            raise ValueError("Both video anchors must be unique in the article")
-        left, right = markdown.index(before) + len(before), markdown.index(after)
+        _, left = unique_anchor(lines, video["before_paragraph"])
+        right, _ = unique_anchor(lines, video["after_paragraph"])
         if left <= previous_end or left > right:
             raise ValueError("Video anchors are out of order")
         previous_end = right
         gif = str(entry.get("replaces_gif") or "").strip()
+        between = [m for m in images if left <= m.start() and m.end() <= right]
+        if not gif and len(between) == 1 and markdown[left:right].strip() == between[0][0]:
+            # Older Agy receipts omit replaces_gif. Only infer a standalone preview
+            # that is the entire gap between the two verified paragraph anchors.
+            target = image_target(between[0])
+            if target.lower().endswith(".gif"):
+                gif = target
         if gif:
-            candidates = [m for m in images if left <= m.start() and m.end() <= right and image_target(m) == gif]
+            candidates = [m for m in between if image_target(m) == gif]
             if len(candidates) != 1 or not gif.lower().endswith(".gif"):
                 raise ValueError("Expected exactly one matching GIF between the video anchors")
             match = candidates[0]
@@ -57,6 +91,8 @@ def prepare_variant(markdown: str, plan: dict[str, Any]) -> tuple[str, list[dict
             parts.append(markdown[offset:start])
             offset = end + 1
             video["replaces_gif"] = gif
+        elif any(image_target(m).lower().endswith(".gif") for m in between):
+            raise ValueError("Ambiguous video preview. Specify replaces_gif in the video plan.")
         video["sha256"] = video_digest(Path(video["local_path"]))
         videos.append(video)
     return "".join([*parts, markdown[offset:]]), videos
