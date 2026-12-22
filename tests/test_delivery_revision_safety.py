@@ -81,6 +81,25 @@ class DeliveryRevisionSafetyTest(unittest.TestCase):
         publisher.validate_original_issue_preflight({'article_signature':signature}, env)
         self.assertEqual(env.read_text(), 'WECHAT_ORIGINAL_ISSUE=102\n')
 
+    def test_only_same_submission_readback_releases_unknown(self):
+        state = delivery.new_state('article', '标题', self.markdown)
+        fp = state['article']['source_fingerprint']
+        unknown = dict(mode='publish', submission_maybe_sent=True, status='unknown',
+                       source_fingerprint=fp, submission_id='first')
+        state = delivery.record_result(state, 'toutiao', unknown, self.state_path)
+        verified = dict(draft_verified=True, expected_h1=0, verified_h1=0,
+                        expected_images=1, verified_images=1, source_fingerprint=fp)
+        for mode, run in [('draft', 'first'), ('publish', 'second')]:
+            updated = delivery.record_result(state, 'toutiao', dict(verified, mode=mode, submission_id=run), self.state_path)
+            self.assertEqual(updated, state)
+        same = dict(verified, mode='publish', submission_id='first', submission_maybe_sent=True)
+        self.assertEqual(delivery.record_result(state, 'toutiao', same, self.state_path), state)
+        same['submission_verified'] = True
+        result = delivery.record_result(state, 'toutiao', same, self.state_path)
+        self.assertEqual(result['platforms']['toutiao']['status'], 'verified')
+        self.assertTrue(result['platforms']['toutiao']['submission_maybe_sent'])
+        self.assertEqual(delivery.result_status('toutiao', dict(verified, status='failed')), 'failed')
+
     def test_missing_or_wrong_article_signature_cannot_guess_an_issue(self):
         for previous in (None, {'issue':100, 'issue_env_key':'WECHAT_ACCOUNT_B_ORIGINAL_ISSUE'},
                          {'issue':100, 'issue_env_key':'WECHAT_ORIGINAL_ISSUE', 'article_id':'another'}):

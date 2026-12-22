@@ -7,6 +7,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+from article_core import image_matches, image_target, local_image_path
+from wechat_video_handoff import validate_handoff
+
+
 def compute_source_fingerprint(
     job: dict[str, Any],
     job_dir: Path,
@@ -62,12 +66,11 @@ def compute_source_fingerprint(
         else:
             digest.update(source.encode("utf-8"))
     # Pasted/local Markdown images are not necessarily in job.visuals.
-    for match in re.finditer(r"!\[[^\]]*\]\(([^)]+)\)", str(job.get("article_markdown", ""))):
-        source = match.group(1).strip().strip("<>")
+    for match in image_matches(str(job.get("article_markdown", ""))):
+        source = image_target(match)
         if source.startswith(("{{visual:", "data:", "https:", "http:")):
             continue
-        path = Path(source)
-        path = path if path.is_absolute() else job_dir / path
+        path = local_image_path(source, job_dir)
         digest.update(b"\0markdown-image\0")
         digest.update(str(path.resolve()).encode())
         digest.update(path.read_bytes())
@@ -154,10 +157,19 @@ def validate_source_freshness(manifest: dict[str, Any]) -> dict[str, Any]:
     workbench = str(manifest.get("workbench_html") or "").strip()
     source_job = str(manifest.get("source_job") or "").strip()
     if not workbench and not source_job:
-        if manifest.get("source_fingerprint"):
+        if manifest.get("source_fingerprint") or manifest.get("video_handoff"):
             raise ValueError("manifest has a fingerprint but no source location; regenerate it")
         return {}  # Standalone legacy/API manifests cannot attest a live Markdown revision.
-    job_path = Path(workbench).expanduser().resolve().with_suffix(".job.json") if workbench else Path(source_job).expanduser().resolve()
+    if workbench:
+        import build_wechat_article_workbench as builder
+
+        # Old asynchronous manifests name a disposable snapshot in source_job.
+        # Always validate the current job bound to the HTML, never that snapshot.
+        job_path = builder.companion_job_path(Path(workbench).expanduser())
+        if source_job and not manifest.get("source_state") and Path(source_job).resolve() != job_path:
+            raise ValueError("publish manifest is stale: workbench job binding changed")
+    else:
+        job_path = Path(source_job).expanduser().resolve()
     if not job_path.is_file():
         raise ValueError("current source job is missing; regenerate the publish manifest")
     job = json.loads(job_path.read_text(encoding="utf-8"))
@@ -167,6 +179,7 @@ def validate_source_freshness(manifest: dict[str, Any]) -> dict[str, Any]:
     markdown_path = (Path(workbench).expanduser().resolve().with_suffix(".md") if workbench
                      else job_path.with_name(job_path.name.removesuffix(".job.json") + ".md"))
     receipt = source_markdown_receipt(job, job_path.parent, markdown_path)
+    validate_handoff(manifest, receipt)
     for key in ("source_markdown", "delivery_source_fingerprint"):
         if key in manifest and manifest[key] != receipt.get(key):
             raise ValueError("publish manifest is stale: Markdown source snapshot changed; regenerate it")
@@ -186,7 +199,6 @@ def validate_source_freshness(manifest: dict[str, Any]) -> dict[str, Any]:
             # disregarded. Failed refresh/recovery states above stay closed.
             rebuilt = False
             if not source and manifest.get("source_markdown") and job.get("source_markdown") == receipt.get("source_markdown"):
-                import build_wechat_article_workbench as builder
                 bootstrap = builder.read_bootstrap(html.read_text(encoding="utf-8"))
                 rebuilt = bootstrap.get("sourceMarkdown") == receipt["source_markdown"]
             if not rebuilt and int(state.get("coreRevision", 0)) != int(source.get("core_revision", 0)):
@@ -195,8 +207,10 @@ def validate_source_freshness(manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 def delivery_source_fingerprint(markdown_path: Path) -> str:
+    import build_wechat_article_workbench as builder
+
     markdown_path = markdown_path.expanduser().resolve()
-    job_path = markdown_path.with_suffix(".job.json")
+    job_path = builder.companion_job_path(markdown_path.with_suffix(".html"))
     visuals = {}
     if job_path.is_file():
         visuals = json.loads(job_path.read_text(encoding="utf-8")).get("visuals") or {}

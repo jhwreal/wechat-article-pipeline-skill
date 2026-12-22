@@ -10,6 +10,10 @@ from typing import Any
 
 import publish_wechat_api as publisher
 import make_wechat_publish_manifest as manifest_builder
+from article_core import image_matches, image_target, local_image_path
+from article_identity import validate_source_freshness
+from build_wechat_article_workbench import companion_job_path
+from package_wechat_article_bundle import image_size
 from atomic_files import atomic_write_text
 from image_jobs_contract import normalize_image_jobs
 
@@ -53,7 +57,7 @@ def add_check(report: dict[str, Any], name: str, ok: bool, detail: str = "") -> 
 
 
 def default_job_path(html_path: Path) -> Path:
-    return html_path.with_suffix(".job.json")
+    return companion_job_path(html_path)
 
 
 def default_manifest_path(html_path: Path) -> Path:
@@ -80,11 +84,24 @@ def verify_image_jobs(report: dict[str, Any], image_jobs_path: Path | None, imag
         return
     add_check(report, "image_jobs_valid", True, "canonical v2")
     missing: list[str] = []
+    wrong_size: list[str] = []
+    strict = {
+        task["output"] for task in payload["generation_queue"]
+        if re.search(r"严格\s*3\s*[:：]\s*2", task["generation_prompt"])
+    }
     for job in payload.get("slots", []):
         output = str(job.get("output", "")).strip()
         if output and not existing_image(images_dir, output):
             missing.append(output)
+        elif output in strict:
+            try:
+                width, height = image_size(images_dir / output)
+                if not (width > height > 0 and width * 2 == height * 3):
+                    wrong_size.append(f"{output} ({width}×{height})")
+            except (OSError, ValueError, RuntimeError) as exc:
+                wrong_size.append(f"{output} ({exc})")
     add_check(report, "image_jobs_outputs_exist", not missing, ", ".join(missing))
+    add_check(report, "generated_image_ratio_3_2", not wrong_size, ", ".join(wrong_size))
 
 
 def verify_job(report: dict[str, Any], html_text: str, job_path: Path | None) -> dict[str, Any]:
@@ -133,6 +150,17 @@ def verify_job(report: dict[str, Any], html_text: str, job_path: Path | None) ->
         if not path.is_file():
             missing_paths.append(str(path))
     add_check(report, "visual_paths_exist", not missing_paths, ", ".join(missing_paths))
+    invalid = []
+    for match in image_matches(markdown):
+        ref = image_target(match)
+        if ref.startswith(("{{visual:", "data:", "https:", "http:")):
+            continue
+        try:
+            if not local_image_path(ref, job_path.parent).is_file():
+                invalid.append(ref)
+        except (ValueError, OSError, RuntimeError):
+            invalid.append(ref)
+    add_check(report, "markdown_images_exist", not invalid, ", ".join(invalid))
     return job
 
 
@@ -169,6 +197,12 @@ def verify_manifest(
         add_check(report, "manifest_valid_for_dry_run", True, json.dumps(validation, ensure_ascii=False))
     source_fingerprint = str(manifest.get("source_fingerprint", "")).strip()
     if source_fingerprint:
+        try:
+            validate_source_freshness(manifest)
+        except (OSError, TypeError, ValueError, SystemExit) as exc:
+            add_check(report, "manifest_source_fresh", False, str(exc))
+        else:
+            add_check(report, "manifest_source_fresh", True)
         if not job:
             add_check(
                 report,

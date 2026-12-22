@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
@@ -663,6 +664,10 @@ def render_html(job: dict, job_path: Path, out_path: Path, template_path: Path, 
         source_job_fingerprint=source_job_fingerprint,
     )
     validate_workbench_html(html, expected_visual_count)
+    if job_path.resolve() != out_path.with_suffix(".job.json").resolve():
+        html = builder.replace_bootstrap(html, {
+            "sourceJobPath": Path(os.path.relpath(job_path, out_path.parent)).as_posix(),
+        })
 
     atomic_write_text(out_path, html)
 

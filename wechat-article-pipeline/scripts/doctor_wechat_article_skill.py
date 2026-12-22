@@ -13,7 +13,7 @@ import release_info
 
 
 IGNORED_NAMES = {".DS_Store", ".env", ".env.lock"}
-IGNORED_SUFFIXES = {".pyc", ".pyo"}
+IGNORED_SUFFIXES = {".pyc", ".pyo", ".lock"}
 
 
 def parse_args() -> argparse.Namespace:

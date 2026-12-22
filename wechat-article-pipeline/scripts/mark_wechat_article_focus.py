@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from atomic_files import atomic_write_text
+from article_core import fenced_sections
 
 
 CHINESE_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -290,11 +291,17 @@ def flush_zone(output: list[str], zone_blocks: list[str], target_chars: int, max
 
 
 def mark_article(markdown: str, target_chars: int, max_bold: int) -> str:
+    return "".join(
+        block if literal else mark_prose(block, target_chars, max_bold)
+        for literal, block in fenced_sections(markdown)
+    )
+
+
+def mark_prose(markdown: str, target_chars: int, max_bold: int) -> str:
     parts = split_blocks(markdown)
     output: list[str] = []
     zone: list[str] = []
     zone_chars = 0
-    in_code_fence = False
 
     for part in parts:
         if not part.strip():
@@ -304,14 +311,9 @@ def mark_article(markdown: str, target_chars: int, max_bold: int) -> str:
                 output.append(part)
             continue
 
-        stripped = part.strip()
-        fence_count = len(re.findall(r"^```", part, flags=re.M))
-        block_is_code = in_code_fence or stripped.startswith("```")
-        block_chars = 0 if block_is_code or is_skip_block(part) else chinese_len(part)
+        block_chars = 0 if is_skip_block(part) else chinese_len(part)
         zone.append(part)
         zone_chars += block_chars
-        if fence_count % 2 == 1:
-            in_code_fence = not in_code_fence
 
         if zone_chars >= target_chars:
             flush_zone(output, zone, target_chars, max_bold)
@@ -319,7 +321,7 @@ def mark_article(markdown: str, target_chars: int, max_bold: int) -> str:
             zone_chars = 0
 
     flush_zone(output, zone, target_chars, max_bold)
-    return re.sub(r"\n{4,}", "\n\n\n", "".join(output)).strip() + "\n"
+    return re.sub(r"\n{4,}", "\n\n\n", "".join(output))
 
 
 def main() -> None:

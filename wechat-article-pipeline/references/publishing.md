@@ -67,13 +67,17 @@ WECHAT_ACCOUNT_JUZI_PREVIEW_ACCOUNT=
 
 Keep `<ALIAS>` to uppercase ASCII letters, numbers, and underscores. Avoid aliases ending in `_SIGNATURE`, `_ORIGINAL`, or `_PREVIEW`, because those suffixes combine with reserved fields such as `AUTHOR`, `ISSUE`, and `ACCOUNT`.
 
-`WECHAT_AUTHOR` and `WECHAT_ACCOUNT_<ALIAS>_AUTHOR` are only for the official draft API author field. The visible byline under the cover image is separate: use `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE` for the default account, or `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE` for named accounts. The workbench renders `<signature author>的第<issue>篇原创` as a centered theme-green label with 14px regular-weight white text below the cover image. If the issue is missing, packaging uses `1`; packaging does not advance `.env` by default.
+`WECHAT_AUTHOR` and `WECHAT_ACCOUNT_<ALIAS>_AUTHOR` are only for the official draft API author field. The visible byline under the cover image is separate: use `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE` for the default account, or `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE` for named accounts. The workbench renders `<signature author>的第<issue>篇原创` as a centered theme-green label with 14px regular-weight white text below the cover image. Without a leading cover, place the label before the first body paragraph. Local packaging can display `1` if no counter exists. Both dry-run and draft creation require the actual counter. Packaging leaves `.env` unchanged by default.
 
 For the first draft of an article in the current agent conversation, package normally. Its signed manifest uses `counter_policy=consume_on_success`: before upload, the publisher requires the current `.env` counter to equal the manifest issue, then advances it exactly once after successful draft creation.
 
 If that same conversation creates another draft for the same article slug, treat it as a revision and rebuild the package with `--same-session-revision`. Packaging reads the issue from this article's existing job signature and writes `counter_policy=reuse_previous`. It checks the article and account binding; if the signature is missing, recover the actual prior job instead of guessing from the account counter. Before upload, the publisher requires the current counter to be greater than that already consumed issue; after success it leaves `.env` unchanged. Use this flag only when both the current agent conversation and article slug match a prior successful draft. Do not infer revision state merely from old receipt files in the workspace, and do not manually roll the counter backward for revisions.
 
 `--increment-original-issue` remains accepted for compatibility but is unnecessary for a signed first-draft manifest and is rejected for a same-session revision manifest. Use the package script's explicit `--increment-original-issue` only in a workflow that will not subsequently create the draft from that same manifest.
+
+The publisher checks the selected account, AppID, byline identity and counter key before upload. Use the account credentials for manifests bound to an AppID. An explicit access token cannot establish that identity. A named account uses its own preview target or an explicit one-off target.
+
+Before `draft/add` the publisher reserves the counter in an adjacent `*.pending.lock` file. The receipt records the reservation. A successful draft consumes the issue before verification or preview, and an explicit rejection releases it. A timeout with no known draft ID keeps the reservation. Stop and reconcile the original operation with the operator before changing a pending reservation. Never replay `draft/add` on an uncertain outcome. With a stored draft ID, continue using `--resume --out <original-receipt>` and the original manifest.
 
 `NAME` is the account selector. `AUTHOR` is only the official draft API author and must not be used to identify credentials or the visible article signature.
 
@@ -177,8 +181,8 @@ The script performs:
 4. Replace article image `src` values with WeChat image URLs.
 5. Upload the cover through `cgi-bin/material/add_material?type=image`.
 6. Build the `articles[0]` payload and call `cgi-bin/draft/add`.
-7. Optionally call `cgi-bin/draft/get` to verify the created draft title.
-8. When the manifest names an existing `workbench_html`, write the ordered uploaded body-image HTTPS URLs into that workbench's bootstrap data. The local Markdown and relative image paths stay unchanged; the open loopback workbench refreshes these URLs when Toutiao format is selected or copied, so no manual page reload is required. Xiaohongshu uses embedded image data already packaged in the workbench.
+7. Checkpoint the draft ID and consume a reserved issue. When requested, call `cgi-bin/draft/get` to check the title, nonempty body and expected number of tables.
+8. For ordinary image drafts with an existing `workbench_html`, write the ordered uploaded body-image HTTPS URLs into that workbench's bootstrap data. The local Markdown and relative image paths stay unchanged; the open loopback workbench refreshes these URLs when Toutiao format is selected or copied, so no manual page reload is required. Xiaohongshu uses embedded image data already packaged in the workbench.
 9. If and only if preview was explicitly requested, call `cgi-bin/message/mass/preview` with the created `media_id`.
 10. Stop. Do not publish.
 

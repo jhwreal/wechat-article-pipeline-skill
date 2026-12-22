@@ -73,7 +73,7 @@ def discover_platform_image_urls(
         result = json.loads(result_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return [], ""
-    if not isinstance(result, dict) or result.get("source_fingerprint") != fingerprint:
+    if not isinstance(result, dict) or result.get("video_handoff") or result.get("source_fingerprint") != fingerprint:
         return [], ""
     urls = platform_image_urls_from_wechat_result(result)
     return (urls, str(result_path.resolve())) if urls else ([], "")

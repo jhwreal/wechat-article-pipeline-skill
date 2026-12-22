@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import unquote, unquote_to_bytes
 
 import release_info
-from article_core import extract_title, require_title
+from article_core import extract_title, require_title, image_matches, image_target, local_image_path
 from atomic_files import atomic_write_bytes, atomic_write_text
 from platform_assets import (
     discover_platform_image_urls,
@@ -27,13 +27,12 @@ from platform_assets import (
 
 DEFAULT_TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "templates" / "wechat-md-workbench.template.v3.html"
 PLACEHOLDER_RE = re.compile(r"\{\{visual:([a-zA-Z0-9_-]+)\}\}")
-MARKDOWN_IMAGE_RE = re.compile(r"""!\[[^\]\n]*\]\(([^)\n]+?)(?:[ \t]+["'][^"'\n]*["'])?\)""")
 BITMAP_MIME_TYPES = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
     ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
 }
 BOOTSTRAP_RE = re.compile(r'<script[^>]+id=["\']wechat-bootstrap["\'][^>]*>(.*?)</script>', re.S | re.I)
-FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\n(?P<body>.*?)[ \t]*\n---[ \t]*(?:\n|$)", re.S)
+FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\r?\n(?P<body>.*?)[ \t]*\r?\n---[ \t]*(?:\r?\n|$)", re.S)
 
 
 def parse_args() -> argparse.Namespace:
@@ -79,6 +78,25 @@ def read_bootstrap(html_text: str) -> dict[str, Any]:
         return json.loads(m.group(1)) if m else default
     return {"markdown": grab(r"const DEFAULT_MARKDOWN = `([\s\S]*?)`;", ""), "metadata": grab(r"const ARTICLE_METADATA = (.*?);", {}), "signature": grab(r"const ARTICLE_SIGNATURE = (.*?);", {}), "storageKey": grab(r"const STORAGE_KEY = (.*?);", "wechat-md-workbench-generated"), "workbenchState": grab(r"const DEFAULT_WORKBENCH_STATE = (.*?);", {})}
 
+def companion_job_path(html: Path, workspace: Path | None = None) -> Path:
+    """Resolve the job selected at packaging, including --job-out."""
+    html = html.resolve()
+    default = html.with_suffix(".job.json")
+    if not html.is_file():
+        return default
+    text = html.read_text(encoding="utf-8")
+    if '"sourceJobPath"' not in text or not BOOTSTRAP_RE.search(text):
+        return default
+    custom = read_bootstrap(text).get("sourceJobPath")
+    if not custom:
+        return default
+    candidate = (html.parent / custom).resolve()
+    root = workspace or next((p.parent for p in html.parents if p.name == "files"), html.parent)
+    if not candidate.is_relative_to(root) or not candidate.name.endswith(".job.json"):
+        raise ValueError("Invalid custom workbench job path")
+    return candidate
+
+
 def replace_bootstrap(html_text: str, updates: dict[str, Any]) -> str:
     matches = list(BOOTSTRAP_RE.finditer(html_text))
     if len(matches) > 1: raise ValueError("duplicate wechat-bootstrap nodes")
@@ -118,6 +136,17 @@ def split_front_matter(markdown: str) -> tuple[str, dict[str, Any]]:
     raw = match.group("body").strip()
     body = markdown[match.end() :].lstrip("\n")
     return body, {"raw": raw, **parse_front_matter(raw)}
+
+
+def with_original_header(markdown: str, source: Path) -> str:
+    if not source.is_file():
+        return markdown
+    original = source.read_bytes().decode("utf-8")
+    match = FRONT_MATTER_RE.match(original)
+    if not match:
+        return markdown
+    rest = original[match.end():]
+    return original[:len(original) - len(rest.lstrip("\r\n"))] + markdown
 
 
 def ensure_data_uri(payload: bytes, mime_type: str) -> str:
@@ -438,12 +467,7 @@ def markdown_clipboard_image(reference: str, directories: tuple[Path, ...]) -> s
         return ""
     for directory in directories:
         try:
-            path = (directory / relative).resolve()
-            # Keep the image root lexical so a symlink cannot grant access outside it.
-            if not path.is_relative_to(directory) and not (
-                directory.name == "files" and path.is_relative_to(directory.parent / "image")
-            ):
-                continue
+            path = local_image_path(reference, directory)
             if not path.is_file():
                 continue
             with path.open("rb") as source:
@@ -456,7 +480,7 @@ def markdown_clipboard_image(reference: str, directories: tuple[Path, ...]) -> s
     return ""
 
 
-def write_clipboard_assets(
+def clipboard_assets_text(
     out_path: Path,
     rendered_visuals: dict[str, str],
     visuals: dict[str, Any],
@@ -475,8 +499,8 @@ def write_clipboard_assets(
         if data_uri.startswith("data:image/"):
             assets[reference] = data_uri
     directories = tuple(dict.fromkeys((out_path.resolve().parent, job_dir.resolve())))
-    for match in MARKDOWN_IMAGE_RE.finditer(markdown):
-        reference = match.group(1).strip()
+    for match in image_matches(markdown):
+        reference = image_target(match)
         if reference in assets:
             continue
         data_uri = markdown_clipboard_image(reference, directories)
@@ -484,14 +508,23 @@ def write_clipboard_assets(
             assets[reference] = data_uri
     if not assets:
         return ""
+    return "window.WECHAT_CLIPBOARD_IMAGE_DATA = " + json.dumps(
+        assets, ensure_ascii=False, separators=(",", ":")
+    ) + ";\n"
+
+
+def write_clipboard_assets(
+    out_path: Path,
+    rendered_visuals: dict[str, str],
+    visuals: dict[str, Any],
+    job_dir: Path,
+    markdown: str = "",
+) -> str:
+    content = clipboard_assets_text(out_path, rendered_visuals, visuals, job_dir, markdown)
+    if not content:
+        return ""
     out = clipboard_assets_path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(
-        out,
-        "window.WECHAT_CLIPBOARD_IMAGE_DATA = "
-        + json.dumps(assets, ensure_ascii=False, separators=(",", ":"))
-        + ";\n",
-    )
+    atomic_write_text(out, content)
     return Path(os.path.relpath(out.resolve(), start=out_path.resolve().parent)).as_posix()
 
 

@@ -164,9 +164,10 @@ test('manual Toutiao copy embeds every image and refuses incomplete preparation'
   assert.equal(copied, 1);
   fail = true;
   await assert.rejects(copy('toutiao'), /图片未准备完成/);
+  await assert.rejects(copy('wechat'), /图片未准备完成/);
   assert.equal(copied, 1);
-  assert.equal(removed, 2);
-  assert.equal(released, 2);
+  assert.equal(removed, 3);
+  assert.equal(released, 3);
 });
 
 test('a successful zero-image copy reports 无正文图片 on both browser handoffs', async () => {

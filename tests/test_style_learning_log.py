@@ -1,9 +1,11 @@
 import importlib.util
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'wechat-article-pipeline/scripts/style_learning_log.py'
+sys.path.insert(0, str(SCRIPT.parent))
 spec = importlib.util.spec_from_file_location('style_learning_log', SCRIPT)
 log = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(log)
@@ -35,6 +37,12 @@ class StyleLearningLogTests(unittest.TestCase):
             result = log.append(self.path, f's{i}', 'x', date='2026-12-19', threshold=3)
         self.assertTrue(result['consolidation_due'])
         self.assertFalse(log.status(self.path, threshold=4)['consolidation_due'])
+
+    def test_retry_of_identical_append_counts_only_once(self):
+        for _ in range(2):
+            result = log.append(self.path, 'post', '真实经历', date='2026-12-22')
+        self.assertEqual(result['pending'], 1)
+        self.assertEqual(log.append(self.path, 'post', '新证据', date='2026-12-22')['pending'], 2)
 
     def test_archived_entries_do_not_count(self):
         self.path.parent.mkdir(parents=True)

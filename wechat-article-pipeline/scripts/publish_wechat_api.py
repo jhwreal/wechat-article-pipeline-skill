@@ -246,6 +246,10 @@ def api_post_multipart(path: str, fields: dict[str, str], files: dict[str, Local
     return request_json(req)
 
 
+class WeChatRejected(SystemExit):
+    """An explicit rejection from WeChat, distinct from an unknown network outcome."""
+
+
 def request_json(req: urllib.request.Request) -> dict[str, Any]:
     context = ssl.create_default_context()
     try:
@@ -266,14 +270,14 @@ def request_json(req: urllib.request.Request) -> dict[str, Any]:
         if numeric_errcode == 40164:
             ip_match = IPV4_IN_ERROR_RE.search(errmsg)
             outbound_ip = ip_match.group(0) if ip_match else "未能从接口错误中识别"
-            raise SystemExit(
+            raise WeChatRejected(
                 "WECHAT_IP_WHITELIST_BLOCKED\n"
                 f"{help_text}\n"
                 f"当前出口 IP：{outbound_ip}\n"
                 "请立即告知用户，并等待用户把该 IP 加入微信公众平台开发配置的 IP 白名单；"
                 "在用户确认前不要继续公众号上传或任何后续跨平台发布。"
             )
-        raise SystemExit(f"WeChat API error {errcode}: {errmsg}\n{help_text}")
+        raise WeChatRejected(f"WeChat API error {errcode}: {errmsg}\n{help_text}")
     return result
 
 
@@ -530,7 +534,7 @@ class DraftHTMLSafetyParser(HTMLParser):
                 raise ValueError(f"unsafe inline style on <{tag}>")
         if tag == "a":
             href = values.get("href", "")
-            if not href or not _safe_draft_url(href, image=False):
+            if not href.startswith("#") or not _safe_draft_url(href, image=False):
                 raise ValueError("unsafe or missing link href")
         if tag == "img":
             source = values.get("src", "")
@@ -846,10 +850,11 @@ def validate_manifest(manifest: dict[str, Any], content_html: str) -> dict[str, 
             "Manifest body images must be embedded data:image URIs for API publishing; "
             f"unsupported src: {sample!r}. Regenerate the publish manifest from local assets."
         )
-    decode_data_image_payload(cover_src)
+    cover_type, _ = decode_data_image_payload(cover_src)
     for source in body_image_sources:
-        if source != cover_src:
-            decode_data_image_payload(source)
+        mime = cover_type if source == cover_src else decode_data_image_payload(source)[0]
+        if mime == "image/gif":
+            raise SystemExit("GIF 动图不能通过微信正文 API 上传。请使用 Agy 视频专用稿或保留原图的手工复制流程。")
     # Base64 has already been validated strictly above. Replacing only its
     # quoted src value keeps every tag, attribute, link, and style visible to
     # the structural safety parser without making it walk megabytes of inert
@@ -958,6 +963,8 @@ def validate_original_issue_preflight(manifest: dict[str, Any], env_file: Path |
     if env_file is None or not env_file.expanduser().is_file():
         raise SystemExit("Cannot validate original issue: the resolved env file is missing.")
 
+    if policy == "consume_on_success" and reservation_path(env_file, key).exists():
+        raise SystemExit("Original issue reserved by another draft. Check its receipt before continuing.")
     current = account_config.read_env_file(env_file).get(key)
     expected = raw_issue if policy == "consume_on_success" else str(issue + 1)
     if current == expected:
@@ -982,6 +989,59 @@ def validate_original_issue_preflight(manifest: dict[str, Any], env_file: Path |
     )
 
 
+def reservation_path(env_file: Path, key: str) -> Path:
+    env = env_file.expanduser().resolve()
+    return env.with_name(f"{env.name}.{key}.pending.lock")
+
+
+def reserve_issue(manifest: dict[str, Any], env_file: Path, out: Path, run: dict[str, Any]) -> None:
+    """Make the preflight and reservation indivisible across all receipt paths."""
+    key, issue, _ = manifest_original_issue(manifest, required=True)
+    with account_config.env_file_lock(env_file):
+        validate_original_issue_preflight(manifest, env_file)
+        run["issue_reservation"] = secrets.token_hex(16)
+        atomic_write_json(reservation_path(env_file, key), {
+            "id": run["issue_reservation"], "issue": issue, "receipt": str(out),
+            "manifest_sha256": run["manifest_sha256"],
+        }, mode=0o600)
+
+
+def release_reservation(run: dict[str, Any], manifest: dict[str, Any], env_file: Path | None) -> None:
+    if not run.get("issue_reservation") or not env_file:
+        return
+    key, _, _ = manifest_original_issue(manifest, required=True)
+    path = reservation_path(env_file, key)
+    with account_config.env_file_lock(env_file):
+        if path.exists() and read_json(path).get("id") == run["issue_reservation"]:
+            path.unlink()
+
+
+def settle_issue(out: Path, run: dict[str, Any], manifest: dict[str, Any], env_file: Path | None) -> None:
+    """Settle a known draft before any fallible read-back or preview operations."""
+    if not operation_requested(run, "increment_original_issue"):
+        return
+    if not env_file or not run.get("draft_media_id"):
+        raise SystemExit("Cannot settle an original issue without the env file and draft ID.")
+    key, issue, _ = manifest_original_issue(manifest, required=True)
+    path = reservation_path(env_file, key)
+    done = operation_state_value(run, "increment_original_issue") == "succeeded"
+    if path.exists():
+        owner = read_json(path)
+        if (owner.get("id") != run.get("issue_reservation") or owner.get("issue") != issue
+                or owner.get("manifest_sha256") != run.get("manifest_sha256") or owner.get("receipt") != str(out)):
+            if done:
+                return
+            raise SystemExit("Original issue reserved by a different publish operation.")
+    elif run.get("issue_reservation") and not done:
+        raise SystemExit("Missing reservation for unfinished issue increment. Reconcile the draft receipt first.")
+    if not done:
+        run_checkpointed_operation(
+            out, run, "increment_original_issue", "original_issue_increment",
+            lambda: increment_original_issue(manifest, env_file),
+        )
+    release_reservation(run, manifest, env_file)
+
+
 def increment_original_issue(manifest: dict[str, Any], env_file: Path | None) -> dict[str, str]:
     if not env_file:
         raise SystemExit("Cannot increment original issue without an env file.")
@@ -1000,7 +1060,7 @@ def check_or_open_draft_switch(access_token: str, open_switch: bool) -> dict[str
 
 def create_draft(payload: dict[str, Any], access_token: str) -> str:
     resp = api_post_json("/cgi-bin/draft/add", payload, access_token)
-    return str(resp["media_id"])
+    return str(resp.get("media_id") or "").strip()
 
 
 def verify_draft(media_id: str, expected_title: str, access_token: str) -> dict[str, Any]:
@@ -1016,7 +1076,11 @@ def verify_draft(media_id: str, expected_title: str, access_token: str) -> dict[
             "Draft verification failed: returned title does not match the manifest "
             f"({returned_title!r} != {expected_title!r})."
         )
-    returned_content = str(first.get("content", "")) if isinstance(first, dict) else ""
+    returned_content = first.get("content") if isinstance(first, dict) else None
+    if not isinstance(returned_content, str) or not (
+        re.sub(r"<[^>]*>|&nbsp;", "", returned_content).strip() or IMG_TAG_RE.search(returned_content)
+    ):
+        raise RuntimeError("Draft verification failed: WeChat returned empty article content.")
     table_count = len(re.findall(r"<table\b", returned_content, re.I))
     return {
         "verified": True,
@@ -1135,7 +1199,7 @@ def validate_new_run_side_effect_parameters(
 ) -> None:
     if args.send_preview and not normalize_preview_target(args, manifest, account)["value"]:
         raise SystemExit("Preview account is empty. Pass --preview-account or set manifest.preview.account.")
-    if manifest_original_issue(manifest) is not None:
+    if manifest_original_issue(manifest, required=args.increment_original_issue) is not None:
         validate_original_issue_preflight(manifest, env_file)
 
 
@@ -1243,6 +1307,8 @@ def sync_platform_images_to_workbench(
     receipt_path: Path,
 ) -> dict[str, Any]:
     """Expose uploaded body images to the workbench's one-paste adapters."""
+    if manifest.get("video_handoff"):
+        return {"status": "skipped", "reason": "Video draft images differ from the main workbench"}
     workbench_value = str(manifest.get("workbench_html") or "").strip()
     if not workbench_value:
         return {"status": "skipped", "reason": "manifest has no workbench_html"}
@@ -1353,6 +1419,7 @@ def resume_publish_run(
     run = read_json(out)
     media_id = validate_resume_receipt(out, run, args.manifest, account)
     preview_args, stored_env_file = validate_resume_side_effect_parameters(run, args, env_file)
+    settle_issue(out, run, manifest, stored_env_file)
 
     preview_state = operation_state_value(run, "send_preview")
     if operation_requested(run, "send_preview") and preview_state in {"in_progress", "unknown"}:
@@ -1394,18 +1461,6 @@ def resume_publish_run(
             lambda: send_preview(media_id, preview_args, manifest, account, access_token),
             unknown_on_error=True,
         )
-    if (
-        operation_requested(run, "increment_original_issue")
-        and operation_state_value(run, "increment_original_issue") != "succeeded"
-    ):
-        run_checkpointed_operation(
-            out,
-            run,
-            "increment_original_issue",
-            "original_issue_increment",
-            lambda: increment_original_issue(manifest, stored_env_file),
-        )
-
     finish_publish_run(out, run)
     return run
 
@@ -1461,11 +1516,27 @@ def create_publish_run(
     if args.include_payload:
         run["draft_payload"] = draft_payload
 
+    if args.increment_original_issue:
+        if not env_file:
+            raise SystemExit("Missing counter env file.")
+        reserve_issue(manifest, env_file, out, run)
     run_state.mark_started(run, "draft_add")
     run["status"] = "unknown"
-    run_state.checkpoint(out, run)
+    try:
+        run_state.checkpoint(out, run)
+    except BaseException:
+        release_reservation(run, manifest, env_file)
+        raise
     try:
         media_id = create_draft(draft_payload, access_token)
+        if not media_id or not media_id.strip():
+            raise RuntimeError("No draft ID was returned. The draft outcome is unknown.")
+    except WeChatRejected as exc:
+        run_state.mark_failed(run, "draft_add", exc)
+        run["status"] = "failed"
+        release_reservation(run, manifest, env_file)
+        run_state.checkpoint(out, run)
+        raise
     except BaseException as exc:
         run_state.mark_unknown(run, "draft_add", exc)
         run["status"] = "unknown"
@@ -1478,6 +1549,7 @@ def create_publish_run(
     run["last_error"] = None
     run_state.checkpoint(out, run)
 
+    settle_issue(out, run, manifest, env_file)
     if args.verify_draft:
         run_checkpointed_operation(
             out,
@@ -1500,17 +1572,28 @@ def create_publish_run(
             lambda: send_preview(media_id, args, manifest, account, access_token),
             unknown_on_error=True,
         )
-    if args.increment_original_issue:
-        run_checkpointed_operation(
-            out,
-            run,
-            "increment_original_issue",
-            "original_issue_increment",
-            lambda: increment_original_issue(manifest, env_file),
-        )
-
     finish_publish_run(out, run)
     return run
+
+
+def validate_account_binding(manifest: dict[str, Any], profile: dict[str, str], appid: str) -> None:
+    alias = profile.get("alias", "")
+    signature = manifest.get("article_signature") or {}
+    if not isinstance(signature, dict):
+        raise SystemExit("Manifest article_signature must be an object.")
+    for bound in (manifest.get("account"), signature.get("account")):
+        if bound is None:
+            continue  # Legacy standalone manifests can lack an account.
+        if not isinstance(bound, dict) or bound.get("alias", "") != alias:
+            raise SystemExit("Manifest account differs from the selected account. Regenerate the manifest.")
+        if bound.get("appid") and bound["appid"] != appid:
+            raise SystemExit("Manifest account AppID changed. Regenerate the manifest.")
+    if profile.get("appid") and profile["appid"] != appid:
+        raise SystemExit("Explicit AppID conflicts with the selected account.")
+    issue = manifest_original_issue(manifest)
+    expected = f"WECHAT_ACCOUNT_{alias}_ORIGINAL_ISSUE" if alias else "WECHAT_ORIGINAL_ISSUE"
+    if issue and issue[0] != expected:
+        raise SystemExit("Original issue key does not belong to the selected account.")
 
 
 def main() -> None:
@@ -1518,6 +1601,13 @@ def main() -> None:
     dry_run = validate_execution_mode(args)
     args.manifest = args.manifest.expanduser().resolve()
     out = (args.out or args.manifest.with_suffix(".wechat-api-result.json")).expanduser().resolve()
+    if out == args.manifest or (out.exists() and out.samefile(args.manifest)):
+        raise SystemExit("Result --out must differ from the input manifest.")
+    with locked_file(out.with_name(out.name + ".lock")):
+        publish_locked(args, out, dry_run)
+
+
+def publish_locked(args: argparse.Namespace, out: Path, dry_run: bool) -> None:
     if not args.resume and is_publish_journal(out):
         raise SystemExit(
             f"Refusing to overwrite existing publish receipt: {out}. Use --resume or choose a different --out path."
@@ -1527,9 +1617,19 @@ def main() -> None:
     apply_original_issue_policy(args, manifest)
     config = read_config(args.config)
     env_file = find_env_file(args.manifest, args.env_file, manifest.get("env_file"))
+    if env_file:
+        env_file = env_file.resolve()
+    if manifest.get("account") is not None and not isinstance(manifest["account"], dict):
+        raise SystemExit("Manifest account must be an object.")
+    if args.access_token and (manifest.get("account") or {}).get("appid"):
+        raise SystemExit("Use the selected account credentials for an AppID-bound manifest. A raw token cannot verify the account.")
     env = account_config.read_env_file(env_file)
-    account = account_config.find_account_profile(env, args.account, include_credentials=not dry_run)
+    selector = args.account
+    if dry_run and not selector:
+        selector = (manifest.get("account") or {}).get("alias") or None
+    account = account_config.find_account_profile(env, selector, include_credentials=not dry_run)
     appid, appsecret = resolve_account_credentials(args, config, account)
+    validate_account_binding(manifest, account, appid)
     account = {**account, "appid": appid, "appsecret": appsecret}
     token_cache = args.token_cache.expanduser()
     if token_cache == DEFAULT_TOKEN_CACHE:
@@ -1565,6 +1665,8 @@ def main() -> None:
         "validation": validation,
     }
     result.update(source_receipt)
+    if manifest.get("video_handoff"):
+        result["video_handoff"] = manifest["video_handoff"]
     issue_metadata = manifest_original_issue(manifest)
     if issue_metadata is not None:
         result["original_issue_policy"] = {
@@ -1572,6 +1674,7 @@ def main() -> None:
             "issue": issue_metadata[2],
         }
     if dry_run:
+        validate_new_run_side_effect_parameters(args, manifest, account, env_file)
         cover_src = str(((manifest.get("wechat_cover") or manifest.get("cover")) or {}).get("src", ""))
         cover_image = decode_data_image(cover_src, "png")
         try:

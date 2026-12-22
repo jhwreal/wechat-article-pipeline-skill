@@ -852,9 +852,7 @@
     }
 
     function removeWechatClipboardTitle(root) {
-      // The first Markdown H1 is the article title; later headings belong to the body.
-      const title = root.querySelector('h1');
-      if (title) title.remove();
+      root.querySelector('h1')?.remove();
     }
 
     function removePlatformArticleChrome(root) {
@@ -990,18 +988,22 @@
     function injectSignature(root) {
       const label = getSignatureLabel();
       if (!label) return;
-      const images = Array.from(root.querySelectorAll('img'));
-      const cover = images.find(img => /题图|cover/i.test(img.getAttribute('alt') || '')) || images[0];
-      if (!cover) return;
-      const existing = root.querySelector('.article-signature');
-      if (existing) existing.remove();
+      root.querySelector('.article-signature')?.remove();
+      const title = root.querySelector('h1');
+      const first = title === root.firstElementChild ? title?.nextElementSibling : root.firstElementChild;
+      const cover = first?.matches('img') ? first : first?.querySelector('img');
       const signature = document.createElement('p');
       signature.className = 'article-signature';
       const text = document.createElement('span');
       text.textContent = label;
       signature.appendChild(text);
-      const imageBlock = cover.parentElement && cover.parentElement.tagName === 'P' ? cover.parentElement : cover;
-      imageBlock.insertAdjacentElement('afterend', signature);
+      if (cover && /题图|封面|cover/i.test(cover.getAttribute('alt') || '')) {
+        first.insertAdjacentElement('afterend', signature);
+      } else if (title) {
+        title.insertAdjacentElement('afterend', signature);
+      } else {
+        root.prepend(signature);
+      }
     }
 
     function buildInlineWechatHtml(forClipboard = false) {
@@ -1039,7 +1041,7 @@
         'overflow-wrap:anywhere'
       ].join(';');
 
-      // 关键修复：复制给公众号时，代码块不再保留 pre/code，避免被识别成行内 code 红色字段。
+      // Export block code separately from inline code.
       root.querySelectorAll('pre').forEach(pre => {
         const code = pre.querySelector('code');
         const codeText = code ? code.textContent : pre.textContent;
@@ -1107,7 +1109,6 @@
       setStyle('em', 'color:#444;');
       setStyle('hr', 'border:0; border-top:1px dashed #d0d5dd; margin:28px 0;');
 
-      // 剩下的 code 都是行内代码。
       setStyle('code', `background:#f2f4f7; border:1px solid #eaecf0; border-radius:6px; padding:.12em .38em; font-size:.92em; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:${accent}; font-weight:700;`);
 
       root.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach(heading => {
@@ -2136,7 +2137,7 @@
           : imagePolicy === 'hosted-url'
             ? applyHostedImagesForClipboard(box)
             : absolutizeImagesForClipboard(box);
-        if (target !== 'wechat' && imageResult.failed) {
+        if (imageResult.failed) {
           throw new Error(`${imageResult.failed} 张图片未准备完成，已停止复制`);
         }
         const structure = {

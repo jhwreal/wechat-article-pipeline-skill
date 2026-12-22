@@ -21,7 +21,8 @@ def workspace_publisher_env(artifact: Path, *, workspace: Path | None = None) ->
     """Resolve the machine-local binding for an article or manifest in files/."""
     if workspace is None:
         directory = artifact.expanduser().resolve().parent
-        workspace = directory.parent if directory.name == "files" else directory
+        files = next((p for p in (directory, *directory.parents) if p.name == "files"), None)
+        workspace = files.parent if files else directory
     binding = workspace / ".local" / "wechat-publisher-env.path"
     if not binding.exists():
         return None
