@@ -682,6 +682,38 @@ class SkillP1ContractTest(unittest.TestCase):
         self.assertIn("Automatic Video Upload And Insertion (Antigravity Built-in Browser)", readme)
         self.assertIn("publishing-wechat-video-browser.md", readme)
 
+    def test_video_materials_and_source_only_caption_contract(self) -> None:
+        skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        workflow = (SKILL_DIR / "references" / "workflow.md").read_text(encoding="utf-8")
+        writing_donts = (SKILL_DIR / "references" / "writing-donts.md").read_text(encoding="utf-8")
+        video_materials = (SKILL_DIR / "references" / "video-materials.md").read_text(
+            encoding="utf-8"
+        )
+        wechat_video = (SKILL_DIR / "references" / "publishing-wechat-video-browser.md").read_text(
+            encoding="utf-8"
+        )
+        toutiao = (SKILL_DIR / "references" / "publishing-toutiao.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+        self.assertIn("W002", writing_donts)
+        self.assertIn("已去除平台标志", writing_donts)
+        self.assertIn("只写出处", writing_donts)
+
+        for doc in (skill_md, workflow, wechat_video, toutiao, readme):
+            self.assertIn("video-materials.md", doc)
+
+        for phrase in (
+            "最高清晰度",
+            "主动提示用户注意画质情况",
+            "视频优先",
+            "W002",
+            "今日头条专属",
+            "10MB 以内",
+            "无法直接粘贴本地视频",
+            ".clipboard-assets.js",
+        ):
+            self.assertIn(phrase, video_materials)
+
 
 if __name__ == "__main__":
     unittest.main()

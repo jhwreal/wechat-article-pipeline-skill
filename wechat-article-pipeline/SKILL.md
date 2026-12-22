@@ -18,6 +18,7 @@ Create/check local articles. Create external drafts or publish only when request
 - Enable secretary mode only on explicit "打开秘书模式", for this request; read [style-guide.md](references/style-guide.md). Do not mention it unless asked.
 - Infer briefs from rough ideas. Integrate additions and corrections as reader-facing prose per [workflow.md](references/workflow.md), preserving explicit verbatim instructions and quotations.
 - For "不配图", "只排版", or "直接格式化", use the no-image path. If image generation is unavailable, follow the capability fallback in [image-production.md](references/image-production.md); do not silently drop requested images.
+- For articles that need video materials, follow [video-materials.md](references/video-materials.md): auto-download the highest available quality (warn the user if quality is low), place videos first in suitable positions, cite only the source in prose/captions without internal processing notes (W002), and when a GIF-converted workbench is requested for Toutiao, keep each GIF <= 10 MB.
 - For 补图, continuation, or missing assets, use the missing-image path; preserve finished images.
 - If the user asks to导入草稿箱, create the WeChat text/image draft through official APIs only (never private `mp.weixin.qq.com` endpoints). When the article includes local MP4 videos under Antigravity (built-in Browser Subagent), follow [publishing-wechat-video-browser.md](references/publishing-wechat-video-browser.md) after API draft creation to upload videos to 素材库, insert them at their target paragraphs, and save the draft.
 - Toutiao: with native foreground Chrome Computer Use, follow [publishing-toutiao.md](references/publishing-toutiao.md) exclusively. Otherwise use the Antigravity [Browser Subagent handoff](references/publishing-toutiao-browser.md) when available, without mixing drivers. Hand off the workbench for manual copy if neither is available.
@@ -147,7 +148,7 @@ Confirm:
 ## References
 
 - Drafting: [workflow.md](references/workflow.md), [style-guide.md](references/style-guide.md), [style-learning.md](references/style-learning.md).
-- Images: [image-production.md](references/image-production.md), [image-rules.json](references/image-rules.json).
+- Images & Video: [image-production.md](references/image-production.md), [image-rules.json](references/image-rules.json), [video-materials.md](references/video-materials.md).
 - Contracts: [job-schema.md](references/job-schema.md).
 - Delivery: [publishing.md](references/publishing.md), [publishing-wechat-video-browser.md](references/publishing-wechat-video-browser.md), [publishing-three-platform.md](references/publishing-three-platform.md), [publishing-toutiao.md](references/publishing-toutiao.md), [publishing-toutiao-browser.md](references/publishing-toutiao-browser.md), [publishing-xiaohongshu.md](references/publishing-xiaohongshu.md), [publishing-xiaohongshu-browser.md](references/publishing-xiaohongshu-browser.md).
 - Debug workbench rendering only: [wechat-md-workbench.template.v3.html](assets/templates/wechat-md-workbench.template.v3.html).

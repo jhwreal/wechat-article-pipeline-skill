@@ -234,6 +234,14 @@ https://developers.weixin.qq.com/platform
 3. **打开草稿插回原位置并保存**：在同一内置浏览器会话中打开刚创建的草稿，按视频前后的唯一段落定位，从工具栏「视频」插入刚上传的视频卡片，点击「保存为草稿」（不点「发表」）。
 4. **截图复核与结果落盘**：确认出现「已保存」与最新历史版本记录，截图核验视频播放器位于目标两段之间，并写出 `<slug>.wechat-video-result.json`。全程不依赖外部 Chrome DevTools MCP；如运行环境没有内置浏览器，则在 API 建稿后停下并明确交付待补传的视频路径与位置。
 
+### 视频素材引入与今日头条动图工作台规范
+
+当文章需要引入视频素材时，统一遵循 [视频素材引入与多平台交付规范](wechat-article-pipeline/references/video-materials.md)：
+
+1. **自动下载最高清晰度并把关画质**：自动下载可用最高清晰度原片（优先官网无水印或高清源），若最高可用画质偏低则主动提醒用户注意；保持原视频横竖屏比例。
+2. **默认视频优先，正文只写出处不写内部处理注释**：在合适段落默认优先放视频；正文和图注只写干净的出处（例如“视频来源：……”），禁止写入“已去除平台标志”“保留高清原片画质”“高清原片已留存”等内部制作过程注释（见 `writing-donts.md` 的 W002）。
+3. **今日头条专属 GIF 工作台（≤ 10MB）**：因今日头条无法直接粘贴本地视频，用户要求同步生成视频转 GIF 工作台时，将每段视频转成的 GIF 严格压缩在 **10MB 以内**，并自动随静态图一起内嵌进 `.clipboard-assets.js`，输出今日头条专属动图工作台 HTML 供直接复制粘贴。
+
 ## 五、仓库结构
 
 ```text
@@ -519,6 +527,14 @@ WeChat's official permanent video API (`add_material?type=video`) yields `apiv_`
 2. **Built-in browser video upload**: stage each local MP4 into the built-in browser upload sandbox, open `内容管理 → 素材库 → 视频` on `mp.weixin.qq.com`, upload, set the cover and title, and click `保存` (never `保存并发表`) to obtain an article-usable `wxv_` video.
 3. **Insert at target paragraph and save**: open the API-created draft in `草稿箱`, locate the exact insertion slot between the surrounding anchor paragraphs, insert the uploaded video from the toolbar picker, and click `保存为草稿` (never publish).
 4. **Verify and record**: confirm the saved status and history entry, visually verify the final screenshot showing the video between its surrounding paragraphs, and write `<slug>.wechat-video-result.json`. This requires no external Chrome DevTools MCP; on runtimes without a built-in browser, the workflow stops cleanly after API draft creation and hands off the MP4 paths and target positions.
+
+### Video Material Sourcing & Toutiao GIF Workbench
+
+When an article needs video materials, follow [video-materials.md](wechat-article-pipeline/references/video-materials.md):
+
+1. **Auto-download highest quality & warn on low quality**: automatically download the highest available HD video source (preferring clean official masters) while preserving native orientation; proactively warn the user if only low-quality footage is available.
+2. **Video-first placement with source-only captions**: prefer placing videos directly in appropriate body sections; write only clean source attribution in prose and captions, never internal processing annotations such as watermark removal or quality notes (`W002` in `writing-donts.md`).
+3. **Dedicated Toutiao GIF workbench (≤ 10 MB per GIF)**: because Toutiao cannot paste local videos directly, when requested to generate a synced video-to-GIF workbench for Toutiao, compress each converted GIF to **≤ 10 MB** and automatically bundle relative GIFs into `.clipboard-assets.js` alongside static images for direct copy-paste.
 
 ## 5. Repository Layout
 

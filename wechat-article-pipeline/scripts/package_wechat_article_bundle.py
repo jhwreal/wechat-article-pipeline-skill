@@ -648,6 +648,7 @@ def render_html(job: dict, job_path: Path, out_path: Path, template_path: Path, 
         rendered_visuals,
         job.get("visuals", {}),
         job_dir,
+        markdown=markdown,
     )
     if clipboard_assets_script:
         job["clipboard_assets_script"] = clipboard_assets_script

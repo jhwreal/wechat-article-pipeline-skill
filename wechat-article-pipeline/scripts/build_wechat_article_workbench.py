@@ -402,6 +402,7 @@ def write_clipboard_assets(
     rendered_visuals: dict[str, str],
     visuals: dict[str, Any],
     job_dir: Path,
+    markdown: str = "",
 ) -> str:
     assets: dict[str, str] = {}
     for name, visual_spec in visuals.items():
@@ -414,6 +415,33 @@ def write_clipboard_assets(
             continue
         if data_uri.startswith("data:image/"):
             assets[reference] = data_uri
+    if markdown:
+        out_dir = out_path.resolve().parent
+        md_image_re = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+        for match in md_image_re.finditer(markdown):
+            reference = match.group(1).strip()
+            if (
+                not reference
+                or reference in assets
+                or reference.startswith(("data:", "http://", "https://", "//", "{{visual:"))
+            ):
+                continue
+            raw_path = Path(reference)
+            candidates = (
+                [raw_path]
+                if raw_path.is_absolute()
+                else [(out_dir / raw_path).resolve(), (job_dir / raw_path).resolve()]
+            )
+            resolved = next((p for p in candidates if p.is_file()), None)
+            if not resolved:
+                continue
+            mime_type = infer_mime_type(resolved)
+            if not mime_type.startswith("image/"):
+                continue
+            try:
+                assets[reference] = ensure_data_uri(resolved.read_bytes(), mime_type)
+            except Exception:
+                continue
     if not assets:
         return ""
     out = clipboard_assets_path(out_path)
@@ -486,7 +514,9 @@ def main() -> None:
         names = ", ".join(sorted(set(missing)))
         raise SystemExit(f"Missing visual assets for placeholders: {names}")
 
-    clipboard_assets_script = write_clipboard_assets(args.out.resolve(), rendered_visuals, visuals, job_dir)
+    clipboard_assets_script = write_clipboard_assets(
+        args.out.resolve(), rendered_visuals, visuals, job_dir, markdown=markdown
+    )
     if clipboard_assets_script:
         job["clipboard_assets_script"] = clipboard_assets_script
     platform_image_urls, platform_image_source = discover_platform_image_urls(job, args.job)
