@@ -11,7 +11,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote_to_bytes
+from urllib.parse import unquote, unquote_to_bytes
 
 import release_info
 from article_core import extract_title, require_title
@@ -27,6 +27,11 @@ from platform_assets import (
 
 DEFAULT_TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "templates" / "wechat-md-workbench.template.v3.html"
 PLACEHOLDER_RE = re.compile(r"\{\{visual:([a-zA-Z0-9_-]+)\}\}")
+MARKDOWN_IMAGE_RE = re.compile(r"""!\[[^\]\n]*\]\(([^)\n]+?)(?:[ \t]+["'][^"'\n]*["'])?\)""")
+BITMAP_MIME_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+}
 BOOTSTRAP_RE = re.compile(r'<script[^>]+id=["\']wechat-bootstrap["\'][^>]*>(.*?)</script>', re.S | re.I)
 FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\n(?P<body>.*?)[ \t]*\n---[ \t]*(?:\n|$)", re.S)
 
@@ -123,6 +128,32 @@ def ensure_data_uri(payload: bytes, mime_type: str) -> str:
 def infer_mime_type(path: Path, fallback: str = "image/png") -> str:
     guessed, _ = mimetypes.guess_type(str(path))
     return guessed or fallback
+
+
+def detect_image_mime_type(raw: bytes) -> str:
+    """Check bitmap headers consistently for the clipboard and WeChat uploads."""
+    if (
+        len(raw) >= 24
+        and raw.startswith(b"\x89PNG\r\n\x1a\n")
+        and raw[12:16] == b"IHDR"
+        and int.from_bytes(raw[16:20], "big") > 0
+        and int.from_bytes(raw[20:24], "big") > 0
+    ):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if (
+        len(raw) >= 10
+        and raw[:6] in {b"GIF87a", b"GIF89a"}
+        and int.from_bytes(raw[6:8], "little") > 0
+        and int.from_bytes(raw[8:10], "little") > 0
+    ):
+        return "image/gif"
+    if len(raw) >= 16 and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return "image/webp"
+    if len(raw) >= 26 and raw.startswith(b"BM"):
+        return "image/bmp"
+    return ""
 
 
 def extension_for_mime_type(mime_type: str) -> str:
@@ -397,6 +428,34 @@ def clipboard_assets_path(out_path: Path) -> Path:
     return out_path.with_name(f"{out_path.stem}.clipboard-assets.js")
 
 
+def markdown_clipboard_image(reference: str, directories: tuple[Path, ...]) -> str:
+    """Only auto-embed relative bitmaps from the document or workspace image tree."""
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", reference):
+        return ""
+    relative = Path(unquote(reference))
+    mime_type = BITMAP_MIME_TYPES.get(relative.suffix.lower())
+    if not mime_type or relative.is_absolute() or "\\" in str(relative):
+        return ""
+    for directory in directories:
+        try:
+            path = (directory / relative).resolve()
+            # Keep the image root lexical so a symlink cannot grant access outside it.
+            if not path.is_relative_to(directory) and not (
+                directory.name == "files" and path.is_relative_to(directory.parent / "image")
+            ):
+                continue
+            if not path.is_file():
+                continue
+            with path.open("rb") as source:
+                header = source.read(26)
+                if detect_image_mime_type(header) != mime_type:
+                    return ""
+                return ensure_data_uri(header + source.read(), mime_type)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return ""
+
+
 def write_clipboard_assets(
     out_path: Path,
     rendered_visuals: dict[str, str],
@@ -415,33 +474,14 @@ def write_clipboard_assets(
             continue
         if data_uri.startswith("data:image/"):
             assets[reference] = data_uri
-    if markdown:
-        out_dir = out_path.resolve().parent
-        md_image_re = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\s*\)")
-        for match in md_image_re.finditer(markdown):
-            reference = match.group(1).strip()
-            if (
-                not reference
-                or reference in assets
-                or reference.startswith(("data:", "http://", "https://", "//", "{{visual:"))
-            ):
-                continue
-            raw_path = Path(reference)
-            candidates = (
-                [raw_path]
-                if raw_path.is_absolute()
-                else [(out_dir / raw_path).resolve(), (job_dir / raw_path).resolve()]
-            )
-            resolved = next((p for p in candidates if p.is_file()), None)
-            if not resolved:
-                continue
-            mime_type = infer_mime_type(resolved)
-            if not mime_type.startswith("image/"):
-                continue
-            try:
-                assets[reference] = ensure_data_uri(resolved.read_bytes(), mime_type)
-            except Exception:
-                continue
+    directories = tuple(dict.fromkeys((out_path.resolve().parent, job_dir.resolve())))
+    for match in MARKDOWN_IMAGE_RE.finditer(markdown):
+        reference = match.group(1).strip()
+        if reference in assets:
+            continue
+        data_uri = markdown_clipboard_image(reference, directories)
+        if data_uri:
+            assets[reference] = data_uri
     if not assets:
         return ""
     out = clipboard_assets_path(out_path)
@@ -517,9 +557,8 @@ def main() -> None:
     clipboard_assets_script = write_clipboard_assets(
         args.out.resolve(), rendered_visuals, visuals, job_dir, markdown=markdown
     )
-    if clipboard_assets_script:
-        job["clipboard_assets_script"] = clipboard_assets_script
     platform_image_urls, platform_image_source = discover_platform_image_urls(job, args.job)
+    job = {**job, "clipboard_assets_script": clipboard_assets_script}
     html = apply_template(
         job,
         template,

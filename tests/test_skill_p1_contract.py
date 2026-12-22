@@ -699,8 +699,10 @@ class SkillP1ContractTest(unittest.TestCase):
         self.assertIn("已去除平台标志", writing_donts)
         self.assertIn("只写出处", writing_donts)
 
-        for doc in (skill_md, workflow, wechat_video, toutiao, readme):
-            self.assertIn("video-materials.md", doc)
+        self.assertIn("](references/video-materials.md)", skill_md)
+        for doc in (workflow, wechat_video, toutiao):
+            self.assertIn("](video-materials.md)", doc)
+        self.assertIn("](wechat-article-pipeline/references/video-materials.md)", readme)
 
         for phrase in (
             "最高清晰度",

@@ -47,7 +47,7 @@ Apply this hard gate to article prose written when adding, correcting, comparing
 - Use exactly one `#` title. Its first occurrence is the complete article title and the sole title source for the workbench, image plan, and every publishing target; rename the article by editing this H1, never by adding separate title metadata.
 - Use `##` headings when the article has real internal turns.
 - Use short paragraphs.
-- Add visual placeholders only when images are wanted: `cover`, `body-1`, `body-2`, ..., `closing`. When the article needs video materials, follow [video-materials.md](references/video-materials.md) (highest-quality auto-download with low-quality warnings, video-first placement, source-only captions, and optional <=10 MB GIF-converted Toutiao workbench).
+- Add visual placeholders only when images are wanted: `cover`, `body-1`, `body-2`, ..., `closing`. When the article needs video materials, follow [video-materials.md](video-materials.md) (highest-quality auto-download with low-quality warnings, video-first placement, source-only captions, and optional <=10 MB GIF-converted Toutiao workbench).
 - For technical, tool, coding, workflow, or tutorial articles, wrap concrete names in backticks: project names, repositories, paths, commands, environment variables, API names, scripts, config keys, and literal UI/control names.
 - Keep inline-code formatting separate from reading-focus marks.
 

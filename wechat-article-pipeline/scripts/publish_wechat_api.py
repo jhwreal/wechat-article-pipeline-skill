@@ -339,28 +339,7 @@ def decode_data_image_payload(data_uri: str) -> tuple[str, bytes]:
         "image/jpg": "image/jpeg",
         "image/x-ms-bmp": "image/bmp",
     }.get(declared_mime, declared_mime)
-    detected_mime = ""
-    if (
-        len(raw) >= 24
-        and raw.startswith(b"\x89PNG\r\n\x1a\n")
-        and raw[12:16] == b"IHDR"
-        and int.from_bytes(raw[16:20], "big") > 0
-        and int.from_bytes(raw[20:24], "big") > 0
-    ):
-        detected_mime = "image/png"
-    elif raw.startswith(b"\xff\xd8\xff"):
-        detected_mime = "image/jpeg"
-    elif (
-        len(raw) >= 10
-        and raw[:6] in {b"GIF87a", b"GIF89a"}
-        and int.from_bytes(raw[6:8], "little") > 0
-        and int.from_bytes(raw[8:10], "little") > 0
-    ):
-        detected_mime = "image/gif"
-    elif len(raw) >= 16 and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-        detected_mime = "image/webp"
-    elif len(raw) >= 26 and raw.startswith(b"BM"):
-        detected_mime = "image/bmp"
+    detected_mime = workbench_builder.detect_image_mime_type(raw)
     if not detected_mime:
         raise SystemExit("Invalid data image URI: payload is not a recognized image format.")
     if canonical_declared != detected_mime:

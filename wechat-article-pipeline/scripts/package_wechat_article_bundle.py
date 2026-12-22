@@ -25,7 +25,7 @@ WORKSPACE = Path.cwd()
 DEFAULT_IMAGE_ROOT = WORKSPACE / "image"
 DEFAULT_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 MAKE_PUBLISH_MANIFEST = Path(__file__).resolve().parent / "make_wechat_publish_manifest.py"
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+IMAGE_SUFFIXES = set(builder.BITMAP_MIME_TYPES)
 PLANNED_VISUAL_IMAGE_RE = re.compile(
     r"!\[[^\]]*\]\(\s*\{\{visual:([a-zA-Z0-9_-]+)\}\}\s*\)"
 )
@@ -650,9 +650,8 @@ def render_html(job: dict, job_path: Path, out_path: Path, template_path: Path, 
         job_dir,
         markdown=markdown,
     )
-    if clipboard_assets_script:
-        job["clipboard_assets_script"] = clipboard_assets_script
     platform_image_urls, platform_image_source = builder.discover_platform_image_urls(job, job_path)
+    job = {**job, "clipboard_assets_script": clipboard_assets_script}
     html = builder.apply_template(
         job,
         template,
