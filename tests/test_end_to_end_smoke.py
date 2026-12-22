@@ -124,7 +124,9 @@ class EndToEndSmokeTest(unittest.TestCase):
             self.assertEqual(len(planned["slots"]), 3)
             self.assertTrue(planned["rules"]["sha256"])
             for task in planned["generation_queue"]:
-                (images_dir / task["output"]).write_bytes(PNG_1X1)
+                (images_dir / task["output"]).write_bytes(base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII="
+                ))
 
             self.run_cli(
                 *common,

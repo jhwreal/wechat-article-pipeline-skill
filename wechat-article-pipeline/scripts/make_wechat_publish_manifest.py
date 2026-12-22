@@ -12,8 +12,9 @@ from typing import Any
 
 import build_wechat_article_workbench as builder
 import wechat_account_config as account_config
-from article_core import extract_title, require_title
+from article_core import extract_title, require_title, image_matches, image_target, replace_images
 from article_identity import compute_source_fingerprint, source_markdown_receipt
+from wechat_video_handoff import prepare_variant
 from atomic_files import atomic_write_json
 
 
@@ -49,7 +50,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("job", type=Path, help="Rendered or source job JSON from package_wechat_article_bundle.py.")
     parser.add_argument("out", type=Path, help="Path to write <html-stem>.publish-manifest.json.")
     parser.add_argument("--workbench-html", type=Path, help="Path to the generated HTML workbench.")
+    parser.add_argument("--wechat-video-plan", type=Path, help="JSON video anchors for an isolated Agy API draft.")
     parser.add_argument("--source-directory", type=Path, help="Original job directory when rendering an internal snapshot.")
+    parser.add_argument("--live-job", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--article-slug", help="Optional article slug override.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="Local publisher config path.")
     parser.add_argument("--env-file", type=Path, help="Local .env with publisher defaults.")
@@ -167,7 +170,7 @@ def markdown_for_draft_body(markdown: str, title: str) -> str:
 def image_candidates(markdown: str, visuals: dict[str, Any]) -> list[dict[str, str]]:
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
-    for match in IMAGE_RE.finditer(markdown):
+    for match in image_matches(markdown):
         alt = match.group(1).strip()
         src = match.group(2).strip()
         name = ""
@@ -193,16 +196,18 @@ def image_candidates(markdown: str, visuals: dict[str, Any]) -> list[dict[str, s
 def embed_local_markdown_images(markdown: str, job_dir: Path) -> str:
     """Resolve authored/pasted local images just like planned visual assets."""
     def replace(match: re.Match[str]) -> str:
-        src = match.group(2).strip()
+        src = image_target(match)
         if is_data_image_uri(src) or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", src) or src.startswith("//"):
             return match.group(0)
-        uri, _ = builder.resolve_image_asset({"path": src}, job_dir)
+        uri = builder.markdown_clipboard_image(src, (job_dir,))
+        if not uri:
+            raise SystemExit(f"Missing, unsupported or out-of-scope Markdown image: {src!r}")
         return f"![{match.group(1)}]({uri})"
-    return IMAGE_RE.sub(replace, markdown)
+    return replace_images(markdown, replace)
 
 
 def validate_publish_image_sources(markdown: str, cover: dict[str, str]) -> None:
-    for match in IMAGE_RE.finditer(markdown):
+    for match in image_matches(markdown):
         source = match.group(2).strip()
         if not is_data_image_uri(source):
             raise SystemExit(
@@ -314,10 +319,7 @@ def inline_format(text: str) -> str:
         return f'<img alt="{alt}" src="{url}" style="{IMAGE_STYLE}" />'
 
     def replace_link(match: re.Match[str]) -> str:
-        label, url = match.groups()
-        if not safe_url(url, image=False):
-            return label
-        return f'<a href="{url}" style="{LINK_STYLE}">{label}</a>'
+        return match.group(1)  # Keep source names as plain text in the platform body.
 
     escaped = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", replace_image, escaped)
     escaped = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", replace_link, escaped)
@@ -630,11 +632,21 @@ def inject_signature_html(content_html: str, label: str) -> str:
         f'<span style="{SIGNATURE_TEXT_STYLE}">{html.escape(label)}</span>'
         "</p>"
     )
-    return re.sub(r"(<p\b[^>]*>\s*<img\b[^>]*>\s*</p>)", lambda match: match[1] + signature_html, content_html, count=1, flags=re.I)
+    cover = re.match(
+        r'^\s*<p\b[^>]*>\s*<img\b[^>]*\balt="[^"]*(?:题图|封面|cover)[^"]*"[^>]*>\s*</p>',
+        content_html, re.I,
+    )
+    position = cover.end() if cover else 0
+    return content_html[:position] + signature_html + content_html[position:]
 
 
 def main() -> None:
     args = parse_args()
+    if args.wechat_video_plan:
+        if not args.workbench_html or args.out.resolve().parent == args.workbench_html.resolve().parent:
+            raise SystemExit("Video drafts need --workbench-html and a separate manifest in the support directory.")
+        if args.out.resolve() in {p.resolve() for p in (args.job, args.workbench_html, args.wechat_video_plan)}:
+            raise SystemExit("Video manifest output must not overwrite its inputs.")
     job = read_json(args.job.resolve())
     job_dir = (args.source_directory or args.job.resolve().parent).resolve()
     fallback_markdown = (args.workbench_html.resolve().with_suffix(".md") if args.workbench_html
@@ -649,7 +661,7 @@ def main() -> None:
     ).expanduser().resolve()
     env = account_config.read_env_file(args.env_file)
     account = account_config.find_account_profile(env, args.account, include_credentials=True)
-    if account.get("preview_account"):
+    if account.get("alias") or account.get("preview_account"):
         config["preview_account"] = account["preview_account"]
 
     overrides = {
@@ -660,10 +672,26 @@ def main() -> None:
             config[key] = value.strip()
     author = resolve_author(args, args.env_file, account)
 
-    if args.remember:
+    if args.remember and account.get("alias"):
+        if args.preview_account is not None:
+            key = f"WECHAT_ACCOUNT_{account['alias']}_PREVIEW_ACCOUNT"
+            account_config.write_env_value(args.env_file, key, config["preview_account"])
+    elif args.remember:
         write_config(args.config.expanduser(), config)
 
     markdown = str(job.get("article_markdown", ""))
+    videos = []
+    if args.wechat_video_plan:
+        if not source_receipt.get("delivery_source_fingerprint"):
+            raise SystemExit("Build the main article package before preparing a video draft.")
+        source = Path(source_receipt["source_markdown"]["path"])
+        bootstrap = builder.read_bootstrap(args.workbench_html.read_text(encoding="utf-8"))
+        if args.out.resolve() == source or bootstrap.get("sourceJobFingerprint") != builder.job_fingerprint(job):
+            raise SystemExit("Use the matching main workbench, job and a separate video manifest output.")
+        try:
+            markdown, videos = prepare_variant(markdown, read_json(args.wechat_video_plan))
+        except (ValueError, OSError) as exc:
+            raise SystemExit(str(exc)) from exc
     rendered_visuals: dict[str, str] = {}
     for name, visual_spec in (job.get("visuals", {}) or {}).items():
         if not isinstance(visual_spec, dict):
@@ -691,6 +719,7 @@ def main() -> None:
         "selector": account.get("selector", ""),
         "alias": account.get("alias", ""),
         "name": account.get("name", ""),
+        "appid": account.get("appid", ""),
     }
     preview_manifest = {
         "method": "message/mass/preview",
@@ -705,6 +734,7 @@ def main() -> None:
     manifest = {
         "schema_version": 1,
         "workbench_refresh": {
+            "workbench_html": str(args.workbench_html.resolve()) if args.workbench_html else "",
             "article_slug": article_slug,
             "author": author,
             "env_file": env_file_manifest,
@@ -722,7 +752,7 @@ def main() -> None:
             job_dir,
             rendered_visuals,
         ),
-        "source_job": str(args.job.resolve()),
+        "source_job": str((args.live_job or args.job).resolve()),
         "workbench_html": str(args.workbench_html.resolve()) if args.workbench_html else "",
         "article_signature": job.get("article_signature", {}) if isinstance(job.get("article_signature"), dict) else {},
         "account": account_manifest,
@@ -753,6 +783,11 @@ def main() -> None:
     }
 
     source_state = parse_source_state_json(args.source_state_json)
+    if videos:
+        manifest["video_handoff"] = {
+            "api_content_sha256": hashlib.sha256(content_html.encode()).hexdigest(),
+            "videos": videos,
+        }
     if source_state is not None:
         manifest["source_state"] = source_state
     # The delivery fingerprint belongs to the validated input snapshot, never

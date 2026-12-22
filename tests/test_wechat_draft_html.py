@@ -49,7 +49,7 @@ class WeChatDraftHtmlTest(unittest.TestCase):
         self.assertNotIn("href=", rendered)
         self.assertNotIn("src=", rendered)
         self.assertIn("危险链接", rendered)
-        self.assertIn('href="https://example.com"', safe)
+        self.assertEqual(safe, "官网")
 
     def test_draft_body_omits_leading_title_before_cover_and_signature(self) -> None:
         markdown = """# 标题

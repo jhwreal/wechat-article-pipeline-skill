@@ -235,7 +235,7 @@ def manifest_refresh_metadata(manifest: dict[str, Any]) -> dict[str, Any]:
     compact = manifest.get("workbench_refresh")
     source = compact if isinstance(compact, dict) else manifest
     metadata: dict[str, Any] = {}
-    for key in ("article_slug", "author", "env_file"):
+    for key in ("article_slug", "author", "env_file", "workbench_html"):
         if key in source:
             metadata[key] = source[key]
     account = source.get("account")
@@ -251,7 +251,7 @@ def manifest_refresh_metadata(manifest: dict[str, Any]) -> dict[str, Any]:
     return metadata
 
 
-def load_manifest_refresh_metadata(path: Path) -> dict[str, Any]:
+def load_manifest_refresh_metadata(path: Path, *, require_owner: bool = False) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as handle:
         prefix = handle.read(MANIFEST_METADATA_READ_CHARS)
     match = COMPACT_MANIFEST_HEADER_RE.match(prefix)
@@ -260,12 +260,15 @@ def load_manifest_refresh_metadata(path: Path) -> dict[str, Any]:
             compact, _end = json.JSONDecoder().raw_decode(prefix[match.end() :].lstrip())
         except json.JSONDecodeError:
             compact = None
-        if isinstance(compact, dict):
+        if isinstance(compact, dict) and (not require_owner or "workbench_html" in compact):
             return manifest_refresh_metadata({"workbench_refresh": compact})
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError("publish manifest must be a JSON object")
-    return manifest_refresh_metadata(manifest)
+    metadata = manifest_refresh_metadata(manifest)
+    if "workbench_html" in manifest:
+        metadata["workbench_html"] = manifest["workbench_html"]
+    return metadata
 
 
 class WorkbenchDocument:
@@ -277,7 +280,8 @@ class WorkbenchDocument:
         if not self.html_path.exists():
             raise ValueError(f"Workbench HTML does not exist: {self.html_path}")
         self.markdown_path = self.html_path.with_suffix(".md").resolve()
-        self.job_path = self.html_path.with_suffix(".job.json").resolve()
+        self.job_path = builder.companion_job_path(self.html_path, self.workspace).resolve()
+        self.clipboard_path = builder.clipboard_assets_path(self.html_path)
         self.manifest_path = self.html_path.with_suffix(".publish-manifest.json").resolve()
         for path in (self.markdown_path, self.job_path, self.manifest_path):
             if not is_relative_to(path, self.workspace):
@@ -294,13 +298,16 @@ class WorkbenchDocument:
         self.sidecar = self.support_dir / (self.html_path.stem + ".workbench-state.json")
         self.journal = self.support_dir / (self.html_path.stem + ".transaction.json")
         self._allowed_transaction_targets = frozenset(
-            (self.html_path, self.markdown_path, self.job_path)
+            (self.html_path, self.markdown_path, self.job_path, self.clipboard_path)
         )
         self._manifest_enabled = self.manifest_path.exists()
         self._manifest_meta: dict[str, Any] = {}
         if self._manifest_enabled:
             try:
-                self._manifest_meta = load_manifest_refresh_metadata(self.manifest_path)
+                self._manifest_meta = load_manifest_refresh_metadata(self.manifest_path, require_owner=True)
+                if not self._owns_manifest(self._manifest_meta):
+                    self._manifest_enabled = False
+                    self._manifest_meta = {}
             except (OSError, ValueError, json.JSONDecodeError):
                 self._manifest_meta = {}
         self._lock = threading.RLock()
@@ -317,6 +324,10 @@ class WorkbenchDocument:
             self._prune_job_snapshots()
             self._refresh_assets_from_job()
             self._resume_pending_manifest_refresh()
+
+    def _owns_manifest(self, metadata: dict[str, Any]) -> bool:
+        owner = metadata.get("workbench_html")
+        return not owner or Path(owner).resolve() == self.html_path
 
     def upload_asset(self, payload: dict[str, Any]) -> dict[str, Any]:
         mime_type = str(payload.get("mimeType") or "").strip().lower()
@@ -470,6 +481,7 @@ class WorkbenchDocument:
         valid_target_sets = {
             frozenset({self.html_path}),
             frozenset({self.html_path, self.markdown_path, self.job_path}),
+            self._allowed_transaction_targets,
         }
         if target_set not in valid_target_sets:
             raise ValueError("transaction target set is incomplete or unsupported")
@@ -879,6 +891,7 @@ class WorkbenchDocument:
             str(MAKE_MANIFEST),
             str(req.job_snapshot), str(candidate),
             "--source-directory", str(self.job_path.parent),
+            "--live-job", str(self.job_path),
             "--workbench-html",
             str(self.html_path),
             "--env-file",
@@ -904,6 +917,11 @@ class WorkbenchDocument:
                 try:
                     if not candidate.is_file() or candidate.stat().st_size <= 0:
                         raise ValueError("manifest helper did not produce a candidate")
+                    if req.manifest_path.exists() and not self._owns_manifest(
+                        load_manifest_refresh_metadata(req.manifest_path, require_owner=True)
+                    ):
+                        candidate.unlink(missing_ok=True)
+                        raise ValueError("Refusing to overwrite another workbench's manifest")
                     atomic_replace(
                         candidate,
                         req.manifest_path,
@@ -1022,9 +1040,10 @@ class WorkbenchDocument:
                     raise ValueError("rendered job must be a JSON object")
                 source_markdown = restore_visual_placeholders(markdown, job, self.html_path)
                 job["article_markdown"] = source_markdown
+                disk_markdown = builder.with_original_header(source_markdown, self.markdown_path)
                 job["source_markdown"] = {
                     "path": str(self.markdown_path),
-                    "sha256": hashlib.sha256(source_markdown.encode("utf-8")).hexdigest(),
+                    "sha256": hashlib.sha256(disk_markdown.encode("utf-8")).hexdigest(),
                 }
                 updated_html = builder.replace_bootstrap(updated_html, {"sourceMarkdown": job["source_markdown"]})
                 job["page_title"] = canonical_title
@@ -1048,10 +1067,31 @@ class WorkbenchDocument:
 
             files: dict[Path, str] = {self.html_path: updated_html}
             if job is not None:
-                files[self.markdown_path] = source_markdown
+                files[self.markdown_path] = disk_markdown
                 files[self.job_path] = json.dumps(job, ensure_ascii=False, indent=2) + "\n"
+                if bootstrap_matches:
+                    old = builder.read_bootstrap(html_text)
+                    def refs(text: str) -> list[str]:
+                        return [builder.image_target(m) for m in builder.image_matches(text)]
+
+                    if refs(markdown) != refs(old["markdown"]) or (
+                        old.get("clipboardAssetsScript") and not self.clipboard_path.is_file()
+                    ):
+                        if self.clipboard_path.is_symlink():
+                            raise ValueError("Refusing to replace a symlinked clipboard script")
+                        mapping = {
+                            name: Path(os.path.relpath(self.job_path.parent / spec["path"], self.html_path.parent)).as_posix()
+                            for name, spec in job.get("visuals", {}).items() if spec.get("path")
+                        }
+                        content = builder.clipboard_assets_text(
+                            self.html_path, mapping, job.get("visuals", {}), self.job_path.parent, markdown,
+                        )
+                        files[self.clipboard_path] = content or "window.WECHAT_CLIPBOARD_IMAGE_DATA = {};\n"
+                        files[self.html_path] = builder.replace_bootstrap(updated_html, {
+                            "clipboardAssetsScript": self.clipboard_path.name if content else "",
+                        })
             files_unchanged = all(
-                target.is_file() and target.read_text(encoding="utf-8") == value
+                target.is_file() and target.read_bytes() == value.encode("utf-8")
                 for target, value in files.items()
             )
             assets_unchanged = assets == self._state.get("assets")

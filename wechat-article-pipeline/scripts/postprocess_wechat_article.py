@@ -214,8 +214,12 @@ def verify_package(
     out: Path,
     job_out: Path | None = None,
     manifest_out: Path | None = None,
+    jobs_out: Path | None = None,
+    images_dir: Path | None = None,
 ) -> None:
     command = [sys.executable, str(VERIFY), str(out)]
+    if jobs_out and images_dir:
+        command.extend(["--image-jobs", str(jobs_out), "--images-dir", str(images_dir)])
     if job_out:
         command.extend(["--job", str(job_out)])
     if manifest_out:
@@ -228,6 +232,8 @@ def main() -> None:
     publish_manifest = bool(args.publish_manifest or args.publish_manifest_out)
     if args.no_images and args.missing_only:
         raise SystemExit("--no-images and --missing-only cannot be used together.")
+    if args.no_images and args.plan_only:
+        raise SystemExit("--no-images and --plan-only cannot be used together.")
     if args.no_images and publish_manifest and not args.cover_image:
         raise SystemExit(
             "--no-images --publish-manifest requires --cover-image <path> because WeChat draft/add "
@@ -342,7 +348,7 @@ def main() -> None:
         if publish_manifest
         else None
     )
-    verify_package(out, args.job_out.resolve() if args.job_out else None, manifest_out)
+    verify_package(out, args.job_out.resolve() if args.job_out else None, manifest_out, jobs_out, images_dir)
 
 
 if __name__ == "__main__":

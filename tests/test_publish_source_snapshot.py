@@ -37,7 +37,7 @@ class PublishSourceSnapshotTest(unittest.TestCase):
         self.manifest_path = self.root / "article.publish-manifest.json"
         self.receipt = self.root / "receipt.json"
         self.env = self.root / "fake.env"
-        self.env.write_text("WECHAT_AUTHOR=作者\n", encoding="utf-8")
+        self.env.write_text("WECHAT_AUTHOR=作者\nWECHAT_ORIGINAL_ISSUE=1\n", encoding="utf-8")
         self.config = self.root / "missing-config.json"
         self.markdown.write_text("# 标题\n\n旧正文。", encoding="utf-8")
         self.html.write_text("<html></html>", encoding="utf-8")
@@ -205,7 +205,9 @@ class PublishSourceSnapshotTest(unittest.TestCase):
         images = self.root / "image" / "article"
         images.mkdir(parents=True)
         for name in ("cover", "body-1", "closing"):
-            (images / (name + ".png")).write_bytes(base64.b64decode(PNG))
+            (images / (name + ".png")).write_bytes(base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII="
+            ))
         article = ("# 标题\n\n![题图]({{visual:cover}})\n\n"
                    "第1段，真正重要的是这里应该独立出现一个重点句，而不是全部合并在最后。\n\n"
                    "![正文图]({{visual:body-1}})\n\n再给出一个能直接执行的方法。\n\n"

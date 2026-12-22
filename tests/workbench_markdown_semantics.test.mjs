@@ -18,6 +18,11 @@ const context = {};
 vm.createContext(context);
 vm.runInContext(helpers.map(extract).join('\n'), context);
 const cases = JSON.parse(fs.readFileSync('tests/fixtures/markdown-semantics.json', 'utf8'));
+test('title and first paragraph have separate editable ranges without a blank line', () => {
+  const html = context.markdownToHtml('# 标题\n首段。\n\n第二段。');
+  assert.match(html, /<h1 [^>]*>标题<\/h1>\s*<p [^>]*data-source-line="2"[^>]*>首段。<\/p>/);
+  assert.match(html.replace(/<h1\b[\s\S]*?<\/h1>/, ''), /首段。/);
+});
 for (const example of cases) {
   test(`shared Markdown semantics: ${example.name}`, () => {
     const rendered = context.markdownToHtml(example.markdown);

@@ -10,6 +10,7 @@ from typing import Any
 
 from article_core import require_title
 from article_identity import delivery_source_fingerprint
+from wechat_video_handoff import video_verified
 from atomic_files import atomic_write_json
 
 
@@ -68,13 +69,23 @@ def validate_state(state: dict[str, Any]) -> None:
         raise ValueError("delivery state must contain exactly three platforms")
 
 
-def result_status(platform: str, payload: dict[str, Any]) -> str:
-    if payload.get("submission_maybe_sent") is True:
+def result_status(platform: str, payload: dict[str, Any], video_result: dict[str, Any] | None = None) -> str:
+    if payload.get("submission_maybe_sent") is True and payload.get("submission_verified") is not True:
         return "unknown"
+    raw = str(payload.get("status") or "").lower()
+    if raw in {"failed", "unknown", "skipped", "partial_success"} or payload.get("error"):
+        return raw if raw in {"unknown", "skipped"} else "failed"
     confirmed = payload.get("draft_verified") is True
+    if payload.get("mode") in {"publish", "schedule"}:
+        confirmed = payload.get("submission_verified") is True
     if platform == "wechat":
         verification = payload.get("draft_verification") or {}
         confirmed = bool(payload.get("draft_media_id")) and verification.get("verified") is True
+        if confirmed and payload.get("video_handoff"):
+            if not video_result:
+                return "ready"
+            if not video_verified(payload, video_result):
+                raise ValueError("Video read-back does not match the prepared draft, account or video anchors")
     if confirmed:
         if (platform == "xiaohongshu" and payload.get("ui_driver") == "browser-subagent"
                 and payload.get("mode", "draft") == "draft" and payload.get("draft_reopened") is not True):
@@ -87,7 +98,6 @@ def result_status(platform: str, payload: dict[str, Any]) -> str:
                for field in fields):
             return "failed"
         return "verified"
-    raw = str(payload.get("status") or "failed").lower()
     if raw in {"success", "verified"}:
         return "ready"  # A successful submit is not a read-back verification.
     return raw if raw in {"pending", "ready", "failed", "unknown", "skipped"} else "failed"
@@ -118,7 +128,8 @@ def recompute_overall_status(state: dict[str, Any]) -> str:
 
 
 def record_result(
-    state: dict[str, Any], platform: str, payload: dict[str, Any], result_path: Path
+    state: dict[str, Any], platform: str, payload: dict[str, Any], result_path: Path,
+    video_result_path: Path | None = None,
 ) -> dict[str, Any]:
     validate_state(state)
     if platform not in PLATFORMS:
@@ -135,7 +146,22 @@ def record_result(
     submission_maybe_sent = bool(payload.get("submission_maybe_sent"))
     if current.get("submission_maybe_sent") and not submission_maybe_sent:
         submission_maybe_sent = True
-    status = result_status(platform, payload)
+    if video_result_path and (platform != "wechat" or not payload.get("video_handoff")):
+        raise ValueError("Video receipts require the corresponding WeChat API handoff")
+    video_result = read_json(video_result_path) if video_result_path else None
+    status = result_status(platform, payload, video_result)
+    if (current.get("status") == "unknown" and current.get("mode") in {"publish", "schedule"}) or (
+        current.get("submission_maybe_sent") and current.get("status") != "verified"
+    ):
+        # A separate draft read-back cannot resolve a possible public submission.
+        same_operation = (
+            payload.get("mode") == current.get("mode")
+            and bool(current.get("submission_id"))
+            and current["submission_id"] == payload.get("submission_id")
+            and payload.get("submission_verified") is True
+        )
+        if not same_operation or status != "verified":
+            return state
     if submission_maybe_sent and status != "verified":
         status = "unknown"
     updated = {
@@ -143,6 +169,7 @@ def record_result(
         "status": status,
         "mode": str(payload.get("mode") or current.get("mode") or "draft"),
         "result_file": str(result_path.resolve()),
+        "video_result_file": str(video_result_path.resolve()) if video_result_path else "",
         "expected": {
             "images": count_value(payload, "expected", "images"),
             "h1": count_value(payload, "expected", "h1"),
@@ -156,6 +183,7 @@ def record_result(
         "clipboard_strategy": str(payload.get("clipboard_strategy") or ""),
         "draft_verified": status == "verified",
         "submission_maybe_sent": submission_maybe_sent,
+        "submission_id": payload.get("submission_id", ""),
         "public_url": str(payload.get("public_url") or ""),
         "error": str(payload.get("error") or "")[:500],
         "updated_at": utc_now(),
@@ -185,6 +213,7 @@ def parse_args() -> argparse.Namespace:
     record.add_argument("state", type=Path)
     record.add_argument("platform", choices=PLATFORMS)
     record.add_argument("result", type=Path)
+    record.add_argument("--video-result", type=Path, help="Agy saved and reopened draft receipt")
 
     summary = subparsers.add_parser("summary")
     summary.add_argument("state", type=Path)
@@ -227,7 +256,7 @@ def main() -> None:
             state = new_state(args.slug, title, args.markdown)
         atomic_write_json(args.state, state)
     elif args.command == "record":
-        state = record_result(read_json(args.state), args.platform, read_json(args.result), args.result)
+        state = record_result(read_json(args.state), args.platform, read_json(args.result), args.result, args.video_result)
         atomic_write_json(args.state, state)
     else:
         state = read_json(args.state)

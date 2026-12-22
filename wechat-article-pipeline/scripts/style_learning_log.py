@@ -21,6 +21,8 @@ import re
 import sys
 from pathlib import Path
 
+from atomic_files import atomic_write_text, locked_file
+
 DEFAULT_THRESHOLD = 50
 PENDING_HEADING = "## 待汇总"
 LOG_RELATIVE = Path(".local") / "writing-style-log.md"
@@ -81,6 +83,11 @@ def status(path: Path, threshold: int = DEFAULT_THRESHOLD) -> dict:
 
 def append(path: Path, slug: str, text: str, *, date: str | None = None,
            threshold: int = DEFAULT_THRESHOLD) -> dict:
+    with locked_file(path.with_suffix(path.suffix + ".lock")):
+        return _append(path, slug, text, date, threshold)
+
+
+def _append(path: Path, slug: str, text: str, date: str | None, threshold: int) -> dict:
     slug = slug.strip()
     text = " ".join(text.split())
     if not slug or not text:
@@ -92,20 +99,27 @@ def append(path: Path, slug: str, text: str, *, date: str | None = None,
         raise ValueError(f"invalid date: {day}")
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(LOG_TEMPLATE, encoding="utf-8")
+        atomic_write_text(path, LOG_TEMPLATE)
     current = path.read_text(encoding="utf-8")
     head, body = _split(current)
     if not head.rstrip().endswith(PENDING_HEADING):
         head = current.rstrip() + "\n\n" + PENDING_HEADING + "\n"
         body = ""
     entry = f"- {day}｜{slug}｜{text}\n"
+    if entry.rstrip() in current.splitlines():
+        return status(path, threshold)
     body = body.rstrip()
     new_text = head.rstrip("\n") + "\n\n" + (body + "\n\n" if body else "") + entry
-    path.write_text(new_text, encoding="utf-8")
+    atomic_write_text(path, new_text)
     return status(path, threshold)
 
 
 def mark_consolidated(path: Path, *, version: str, date: str | None = None) -> dict:
+    with locked_file(path.with_suffix(path.suffix + ".lock")):
+        return _mark_consolidated(path, version, date)
+
+
+def _mark_consolidated(path: Path, version: str, date: str | None) -> dict:
     if not path.exists():
         raise FileNotFoundError(path)
     day = date or _dt.date.today().isoformat()
@@ -118,7 +132,7 @@ def mark_consolidated(path: Path, *, version: str, date: str | None = None) -> d
     assert prefix.endswith(PENDING_HEADING)
     prefix = prefix[: -len(PENDING_HEADING)] + archived_heading
     new_text = prefix + "\n\n" + body.strip() + "\n\n" + PENDING_HEADING + "\n\n"
-    path.write_text(new_text, encoding="utf-8")
+    atomic_write_text(path, new_text)
     result = status(path)
     result["archived"] = count
     return result

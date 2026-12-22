@@ -35,15 +35,23 @@
 
 ## 阶段 1：官方 API 先建正文与静态图草稿
 
-1. **保护原始 Markdown 与主工作台**：
-   - 不得直接修改用户源稿 `<workspace>/files/<slug>.md` 中的 GIF 引用，也不覆盖主工作台 `<workspace>/files/<slug>.html`。
-   - 在文章支持目录（如 `<workspace>/files/wechat-article-pipeline/<slug>/wechat-api-source.md`）生成微信 API 专用临时源码：仅移除将由 MP4 替代的 GIF 图片行，并同步修正剩余相对图片路径使其正确指向 `<workspace>/image/<slug>/`。
-   - **不在正文写入临时占位文字**；后续通过 `before_paragraph` 与 `after_paragraph` 精确定位插回，避免草稿残留占位符。
-2. **生成发布清单并执行官方 API 导入**：
-   - 使用 `postprocess_wechat_article.py --no-focus-marking --publish-manifest` 生成 `<workspace>/files/<slug>.publish-manifest.json`（临时 HTML 与 job 写入支持目录），默认沿用 `<workspace>/.local/wechat-publisher-env.path` 绑定的权威 `.env`。
+1. **保留主稿、主工作台和 GIF**
+   - 先保存工作台编辑，确认同名 `.md`、`.job.json` 和 `.html` 对应同一版本。保留主稿里的 GIF 和混排预览。不要在正文添加临时占位文字。
+   - 将阶段 0 的锚点按文中顺序放进 `files/support/<slug>/video-plan.json` 的 `videos` 数组。每项包含上述四个必填字段。若视频替换 GIF，填写 `replaces_gif` 并使 GIF 独占一行。两个锚点分别取自相邻段落，按页面可见文字唯一匹配。匹配时忽略加粗、高亮和行内代码的标记，保留标点与文字。直接提供 MP4 时可省略 `replaces_gif`。旧记录缺少该字段时，只有两锚点之间恰好是一张独占一行的 GIF 才自动匹配，否则需明确指定。
+2. **生成独立的微信专用清单并执行官方 API 导入**
+   - 在工作区执行下列命令，将 `<skill>`、`<slug>` 和 `<account>` 换成实际路径和目标账号。沿用工作区绑定的权威 `.env`。
+
+     ```bash
+     python3 <skill>/scripts/make_wechat_publish_manifest.py \
+       files/<slug>.job.json files/support/<slug>/wechat.publish-manifest.json \
+       --workbench-html files/<slug>.html --account <account> \
+       --wechat-video-plan files/support/<slug>/video-plan.json
+     ```
+
+   - 脚本在内存中移除锚点之间已匹配的 GIF，记录主稿指纹、静态正文校验值、视频校验值和插入顺序。清单与主工作台分目录保存。若有未映射的 GIF，预检会中止，需先核实对应 MP4。主稿、图片或视频改动后重新生成清单。
    - 按 [publishing.md](publishing.md) 先执行本地 dry-run，再执行实网 `--create-draft --check-draft-switch --verify-draft`。
    - **IP 白名单硬熔断**：若返回 `40164` / `WECHAT_IP_WHITELIST_BLOCKED`，立即停止整条流程（不得继续上传视频或跨平台同步），回报出口 IP，待用户加白确认后再重试。
-   - 成功后立即将 `draft_media_id`、文章标题、目标公众号名称、原创篇号（如有）和视频锚点写入本次视频回执，再进入阶段 2。
+   - 成功后立即从 API 回执复制 `draft_media_id` 和 `manifest_sha256`，连同文章标题、目标公众号名称、原创篇号（如有）及 `video_handoff.videos` 原顺序写入本次视频回执，再进入阶段 2。
 
 ## 阶段 2：内置浏览器上传视频至公众号素材库
 
@@ -85,7 +93,9 @@
 - `browser_backend`: 固定为 `built-in`
 - `account_name`、`draft_media_id`、`title`、`original_issue`（如有）
 - `videos`: 数组，每项包含 `local_path`、`video_title`、`vid`（如 `wxv_...`）、`before_paragraph`、`after_paragraph`、`inserted`（`true`/`false`）
-- `draft_saved`: `true`/`false`、`saved_at`、`verified_screenshot`
+- `manifest_sha256` 取自本次 API 回执。`account_name` 填入同一回执中的账号名称或别名。
+- `draft_saved` 和 `draft_reopened` 分别表示保存与重开核验是否完成。保留 `saved_at` 和 `verified_screenshot`。截图须由执行者实际查看，脚本只能核对记录。
+- 三平台同步时使用 `platform_delivery_state.py record <总状态> wechat <本次API回执> --video-result <视频回执>`。仅有 API 回执时状态为 `ready`，继续向原草稿插入视频并复核。只有完整匹配后才能计为 `verified`。严禁改写旧回执的版本指纹。
 
 **中断恢复规则**：
 

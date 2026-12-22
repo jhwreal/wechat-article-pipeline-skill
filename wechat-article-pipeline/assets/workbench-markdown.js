@@ -78,6 +78,8 @@
         const lineNo = index + 1;
         const trimmed = line.trim();
 
+        const heading = !inCodeFence && /^#{1,6}\s/.test(trimmed);
+        if (heading) pushCurrent();
         if (!current.length) {
           startLine = lineNo;
           startOffset = lineOffsets[index];
@@ -95,6 +97,7 @@
         }
 
         current.push(line);
+        if (heading) pushCurrent();
         if (/^```/.test(trimmed)) inCodeFence = true;
       });
 
