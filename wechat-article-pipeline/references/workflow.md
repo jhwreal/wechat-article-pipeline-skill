@@ -36,7 +36,7 @@ Apply this hard gate to article prose written when adding, correcting, comparing
 
 - Treat follow-ups as editing briefs and evidence; integrate additions as reader-facing prose. Preserve text the user explicitly asks to keep verbatim and clearly marked quotations.
 - Apply the following checks to agent-written prose; explicit verbatim text and quotations keep their wording. Make each generated insertion understandable without the assistant-user conversation.
-- Remove request narration and editing meta-talk such as `你问到的`, `按你的要求`, `刚才提到`, `我查了一下`, `这里补充一下`, and `回答你的问题`.
+- Remove request narration and editing meta-talk such as `你问到的`, `按你的要求`, `刚才提到`, `我查了一下`, `这里补充一下`, and `回答你的问题`. Also never write internal media-processing notes (such as `已去除平台标志`, `保留高清原片画质`, `高清原片已留存`) in prose or captions; keep only clean source attribution (see W002 in [writing-donts.md](writing-donts.md)).
 - Integrate corrections as facts. Write `腾讯的表中列出的是 Claude Opus 5，并未包含 Claude Fable 5`, not `你问到的 Claude Fable 5，其实不在腾讯这张表里`.
 - Direct address to the article reader is allowed when it belongs to the intended voice; references to what the user asked in chat are not.
 - First-person language is allowed only for the author's real experience or stance, never for the assistant's research or editing process.
@@ -47,7 +47,7 @@ Apply this hard gate to article prose written when adding, correcting, comparing
 - Use exactly one `#` title. Its first occurrence is the complete article title and the sole title source for the workbench, image plan, and every publishing target; rename the article by editing this H1, never by adding separate title metadata.
 - Use `##` headings when the article has real internal turns.
 - Use short paragraphs.
-- Add visual placeholders only when images are wanted: `cover`, `body-1`, `body-2`, ..., `closing`.
+- Add visual placeholders only when images are wanted: `cover`, `body-1`, `body-2`, ..., `closing`. When the article needs video materials, follow [video-materials.md](video-materials.md) (highest-quality auto-download with low-quality warnings, video-first placement, source-only captions, and optional <=10 MB GIF-converted Toutiao workbench).
 - For technical, tool, coding, workflow, or tutorial articles, wrap concrete names in backticks: project names, repositories, paths, commands, environment variables, API names, scripts, config keys, and literal UI/control names.
 - Keep inline-code formatting separate from reading-focus marks.
 
