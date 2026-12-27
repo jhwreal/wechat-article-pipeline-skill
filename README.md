@@ -125,6 +125,10 @@ rsync -a --exclude=".env" --exclude=".env.lock" --exclude="__pycache__/" --exclu
 
 如果已有初稿，可以直接粘贴正文，并说明目标风格、读者、是否需要压缩篇幅。若没有初稿，可以只描述主题，例如“写一篇面向普通读者的公众号文章，解释某个新趋势/方法/产品”。
 
+### 用 AGY 写文章
+
+安装并登录 AGY CLI 后，告诉 Codex “用 AGY 写一篇文章”，再附上你的原始口述。Codex 将口述原样交给 Gemini 写稿，随后负责核查、配图、排版和工作台交付。模型设置和调用步骤见 [AGY 写作说明](wechat-article-pipeline/references/agy.md)。
+
 ### 秘书模式
 
 当你已经通过口述或长段文字给出了文章的核心判断、叙述顺序、例子和表达节奏，可以明确说“打开秘书模式”。该模式只整理你已经说出的文章主线，保留开头、结论、例子顺序、重复锚点、情绪力度和说话习惯，主要修正断句、段落、明显口误、重复口头语和局部衔接。
@@ -418,6 +422,10 @@ The article can start in either of two ways:
 2. Give the agent only a topic, point of view, or direction, and let it draft the article with this skill.
 
 If you already have a draft, paste the text and describe the target style, audience, and whether it should be shortened. If you do not have a draft, describe the topic directly.
+
+### Draft with AGY
+
+After installing and signing in to the AGY CLI, tell Codex “Write an article with AGY” and include your original notes. Codex passes them unchanged to Gemini for drafting, then handles fact-checking, images, formatting, and workbench delivery. See the [AGY drafting guide](wechat-article-pipeline/references/agy.md) for model settings and usage.
 
 ### Secretary Mode
 

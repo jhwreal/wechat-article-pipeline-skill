@@ -9,6 +9,7 @@ Create/check local articles. Create external drafts or publish only when request
 
 ## Core Decisions
 
+- When the user explicitly requests AGY drafting (“用 AGY 写一篇文章” or “write an article with AGY”), or when acting as the AGY writer, follow the [AGY drafting guide](references/agy.md). Skip this guide for other tasks.
 - For article "检查" or "检查一下", read [Check Mode](references/article-check.md) before drafting. Report findings and improvements; edit only when requested. Respect narrower checks.
 - When the user asks to annotate a term, follow [annotations.md](references/annotations.md): use “（注1）” in the text and numbered explanations in a final appendix.
 - Read [writing-donts.md](references/writing-donts.md) before drafting or revising; check articles against it before delivery, repackaging, or publishing, preserving its contextual scope and user-text rules.
