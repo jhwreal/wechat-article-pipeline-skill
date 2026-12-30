@@ -6,7 +6,7 @@ Use this reference only when the user explicitly asks to push a generated articl
 
 ## Official API scope
 
-Use only official WeChat server APIs for text, body images, cover material, and draft creation. Do not use private `mp.weixin.qq.com` backend endpoints and do not use Computer Use for the public account backend in this workflow.
+Use only official WeChat server APIs for text, body images, cover material, and draft creation or updates. Do not use private `mp.weixin.qq.com` backend endpoints and do not use Computer Use for the public account backend in this workflow.
 
 Exception for local MP4 videos under Antigravity: official `add_material?type=video` yields `apiv_` assets that do not reliably enter WeChat's article-video review/selection flow. When an article includes local MP4 videos and runs under Antigravity (built-in Browser Subagent), first create the text + static-image draft through official APIs, then follow [publishing-wechat-video-browser.md](publishing-wechat-video-browser.md) to upload MP4s to 素材库 (`wxv_`), insert them into the API-created draft at their exact paragraph anchors, and save the draft (never publish).
 
@@ -15,6 +15,7 @@ Relevant official docs:
 - Stable access token: <https://developers.weixin.qq.com/doc/subscription/api/base/api_getstableaccesstoken.html>
 - Draft switch: <https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_switch.html>
 - Add draft: <https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_add.html>
+- [Update a draft](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_update.html)
 - Upload article body image: <https://developers.weixin.qq.com/doc/subscription/api/notify/message/api_uploadimage.html>
 - Upload permanent material: <https://developers.weixin.qq.com/doc/subscription/api/material/permanent/api_addmaterial.html>
 - Preview message: <https://developers.weixin.qq.com/doc/subscription/api/notify/message/api_preview.html>
@@ -69,9 +70,11 @@ Keep `<ALIAS>` to uppercase ASCII letters, numbers, and underscores. Avoid alias
 
 `WECHAT_AUTHOR` and `WECHAT_ACCOUNT_<ALIAS>_AUTHOR` are only for the official draft API author field. The visible byline under the cover image is separate: use `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE` for the default account, or `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE` for named accounts. The workbench renders `<signature author>的第<issue>篇原创` as a centered theme-green label with 14px regular-weight white text below the cover image. Without a leading cover, place the label before the first body paragraph. Local packaging can display `1` if no counter exists. Both dry-run and draft creation require the actual counter. Packaging leaves `.env` unchanged by default.
 
-For the first draft of an article in the current agent conversation, package normally. Its signed manifest uses `counter_policy=consume_on_success`: before upload, the publisher requires the current `.env` counter to equal the manifest issue, then advances it exactly once after successful draft creation.
+Before packaging for an authorized import, check the article’s `*.publish-manifest.wechat-api-result.json` (or the original custom receipt). A local workbench save alone never authorizes a remote update.
 
-If that same conversation creates another draft for the same article slug, treat it as a revision and rebuild the package with `--same-session-revision`. Packaging reads the issue from this article's existing job signature and writes `counter_policy=reuse_previous`. It checks the article and account binding; if the signature is missing, recover the actual prior job instead of guessing from the account counter. Before upload, the publisher requires the current counter to be greater than that already consumed issue; after success it leaves `.env` unchanged. Use this flag only when both the current agent conversation and article slug match a prior successful draft. Do not infer revision state merely from old receipt files in the workspace, and do not manually roll the counter backward for revisions.
+- For a new article, package normally and use `--create-draft --verify-draft`. The signed manifest uses `counter_policy=consume_on_success`. The publisher checks the counter and advances it once after creation.
+- For the same article and account, even in a later conversation, use `--same-session-revision` and `--update-draft`. The standard receipt restores the consumed issue even if the job was rebuilt. With a custom receipt, keep the original job signature and pass the same `--out` to both publisher commands. The manifest uses `counter_policy=reuse_previous`. The counter must be above that issue and stays unchanged.
+- If the user requests a revision and the receipt is missing, incomplete or inconsistent, recover the original receipt or reconcile the pending operation. Never guess an ID from the title, decrement the counter or retry an update as a create. Use a separate slug for a deliberately independent new article.
 
 `--increment-original-issue` remains accepted for compatibility but is unnecessary for a signed first-draft manifest and is rejected for a same-session revision manifest. Use the package script's explicit `--increment-original-issue` only in a workflow that will not subsequently create the draft from that same manifest.
 
@@ -126,7 +129,7 @@ python3 scripts/make_wechat_publish_manifest.py output.job.json output.publish-m
   --workbench-html output.html
 ```
 
-For a same-session revision, rebuild through the main entry point so the visible signature and manifest policy stay aligned:
+For an in-place revision, rebuild through the main entry point to keep the visible signature and manifest policy aligned.
 
 ```bash
 python3 scripts/postprocess_wechat_article.py article.md article.html --no-focus-marking \
@@ -145,7 +148,7 @@ Local dry-run first; this is the default and makes no network calls:
 python3 scripts/publish_wechat_api.py output.publish-manifest.json
 ```
 
-Create a draft:
+Create the first draft with the selected account.
 
 ```bash
 python3 scripts/publish_wechat_api.py output.publish-manifest.json \
@@ -158,6 +161,23 @@ python3 scripts/publish_wechat_api.py output.publish-manifest.json \
 ```
 
 Omit `--account` only when `.env` contains exactly one configured credential profile in total. If default and named credentials coexist, select one explicitly; use `--account default` for the unprefixed pair.
+
+### Update the original draft
+
+Run the same dry-run first. For a revision it validates the existing receipt and writes a sibling `*.dry-run.json`. Pass the original live receipt to the update, never the dry-run file.
+
+```bash
+python3 scripts/publish_wechat_api.py article.publish-manifest.json --dry-run --account 橘子
+python3 scripts/publish_wechat_api.py article.publish-manifest.json --update-draft --account 橘子
+```
+
+The publisher checks AppID, alias, manifest path, Markdown path and issue. Before uploading, it reads the original ID and checks for a single article with the previous title and cover. New verified receipts also protect the remote HTML against intervening edits. Older receipts without a content hash cannot detect body-only edits. Reconcile known manual changes first. Video handoffs and multi-article drafts are excluded.
+
+Build the payload from the latest local HTML. Never resubmit HTML returned by WeChat. The publisher preserves paragraph spacing and signature alignment, reuses an unchanged permanent cover when its hash is known, backs up the previous receipt, then calls `draft/update` at index 0. Mandatory readback checks title, text, image and table counts, cover and paragraph layout. Report the account, updated ID and result path.
+
+After a confirmed update, resume a failed verification or preview with `--update-draft --resume --out <live-receipt>` and the unchanged manifest. An existing ID cannot confirm an interrupted write. If the write failed or its outcome is unknown, inspect WeChat and the saved `previous_receipt` before any retry.
+
+### Optional preview
 
 Send a preview only when explicitly requested:
 
@@ -173,7 +193,7 @@ python3 scripts/publish_wechat_api.py output.publish-manifest.json \
 
 If `manifest.preview.account` is empty, pass `--preview-account WECHAT_ID`. If an OpenID is available, pass `--preview-openid OPENID`.
 
-The script performs:
+The first import follows these steps.
 
 1. Read the selected account credentials from `.env`, then obtain `access_token` from `cgi-bin/stable_token`, reusing a valid account-specific local cache when possible.
 2. Optionally check the draft switch through `cgi-bin/draft/switch?checkonly=1`.

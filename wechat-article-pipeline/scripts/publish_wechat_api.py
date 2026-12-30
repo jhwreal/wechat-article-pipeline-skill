@@ -25,6 +25,7 @@ from typing import Any, Callable
 import build_wechat_article_workbench as workbench_builder
 from atomic_files import locked_file, atomic_write_json, atomic_write_text, manifest_fingerprint
 import publish_run_state as run_state
+from wechat_draft_revision import draft_paragraphs, paragraph_layout, previous_draft, text_digest
 import wechat_account_config as account_config
 from article_identity import validate_source_freshness
 
@@ -91,7 +92,7 @@ class LocalImage:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Create a WeChat Official Account draft from a publish manifest via official APIs."
+        description="Create or update a WeChat Official Account draft from a publish manifest via official APIs."
     )
     parser.add_argument("manifest", type=Path, help="<html-stem>.publish-manifest.json from package_wechat_article_bundle.py.")
     parser.add_argument("--env-file", type=Path, help="Local .env file containing WECHAT_APPID and WECHAT_APPSECRET.")
@@ -121,6 +122,10 @@ def parse_args() -> argparse.Namespace:
         "--create-draft",
         action="store_true",
         help="Create the WeChat draft through network APIs. Omit this flag for the default local dry-run.",
+    )
+    parser.add_argument(
+        "--update-draft", action="store_true",
+        help="Update the single draft bound to the successful --out receipt. Requires a revision manifest.",
     )
     parser.add_argument("--resume", action="store_true", help="Resume safe pending work from an existing --out receipt.")
     parser.add_argument(
@@ -877,6 +882,11 @@ def validate_manifest(manifest: dict[str, Any], content_html: str) -> dict[str, 
 
 
 def validate_execution_mode(args: argparse.Namespace) -> bool:
+    update = getattr(args, "update_draft", False)
+    if update:
+        if args.dry_run or args.create_draft or args.increment_original_issue or args.access_token:
+            raise SystemExit("--update-draft requires account credentials and cannot create, dry-run or advance an issue.")
+        args.verify_draft = True
     if args.dry_run and args.create_draft:
         raise SystemExit("--dry-run and --create-draft cannot be used together.")
     if args.retry_preview and not args.resume:
@@ -898,13 +908,13 @@ def validate_execution_mode(args: argparse.Namespace) -> bool:
     ):
         if getattr(args, flag):
             network_flags.append("--" + flag.replace("_", "-"))
-    if network_flags and not args.create_draft:
+    if network_flags and not (args.create_draft or update):
         raise SystemExit(
             "Network API flags require --create-draft: "
             + ", ".join(network_flags)
             + ". Omit them for local dry-run validation."
         )
-    return not args.create_draft
+    return not (args.create_draft or update)
 
 
 def manifest_original_issue(manifest: dict[str, Any], *, required: bool = False) -> tuple[str, str, int] | None:
@@ -1085,10 +1095,26 @@ def verify_draft(media_id: str, expected_title: str, access_token: str) -> dict[
     return {
         "verified": True,
         "title": returned_title,
-        "article_count": len(articles) if isinstance(articles, list) else 0,
+        "article_count": len(articles),
+        "thumb_media_id": first.get("thumb_media_id", ""),
+        "content_sha256": hashlib.sha256(returned_content.encode()).hexdigest(),
+        "text_sha256": text_digest(returned_content),
+        "paragraph_layout": paragraph_layout(returned_content),
+        "image_count": len(IMG_TAG_RE.findall(returned_content)),
+        "has_video": bool(re.search(r"<(?:iframe|video|mpvideo|mp-videosnap)\b", returned_content, re.I)),
         "table_count": table_count,
         "raw_markdown_table_header_count": returned_content.count("| 模型 |"),
     }
+
+
+def check_update_target(previous: dict[str, Any], access_token: str) -> None:
+    summary = previous["draft_payload_summary"]
+    current = verify_draft(previous["draft_media_id"], summary["title"], access_token)
+    digest = (previous.get("draft_verification") or {}).get("content_sha256")
+    if (current["article_count"] != 1 or current["has_video"]
+            or current["thumb_media_id"] != summary["thumb_media_id"]
+            or (digest and digest != current["content_sha256"])):
+        raise SystemExit("Remote draft changed, contains video or has multiple articles. Check it before updating.")
 
 
 def verify_draft_preserves_tables(
@@ -1096,8 +1122,11 @@ def verify_draft_preserves_tables(
     expected_title: str,
     access_token: str,
     expected_table_count: int,
+    expected_update: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     result = verify_draft(media_id, expected_title, access_token)
+    if expected_update and any(result.get(key) != value for key, value in expected_update.items()):
+        raise RuntimeError("Draft update verification failed: article count, cover, text, images or layout differ.")
     actual_table_count = int(result.get("table_count", 0))
     if actual_table_count != expected_table_count:
         raise RuntimeError(
@@ -1145,7 +1174,7 @@ def resolved_env_file(env_file: Path | None) -> str:
 
 
 def requested_publish_operations(args: argparse.Namespace) -> list[str]:
-    operations = ["draft_add"]
+    operations = ["draft_update" if args.update_draft else "draft_add"]
     if args.increment_original_issue:
         operations.append("increment_original_issue")
     if args.verify_draft:
@@ -1257,9 +1286,13 @@ def is_publish_journal(path: Path) -> bool:
     try:
         existing = read_json(path)
     except (OSError, json.JSONDecodeError):
-        return False
+        raise SystemExit(f"Cannot read existing result file safely: {path}")
+    if not isinstance(existing, dict):
+        raise SystemExit(f"Invalid result file: {path}")
     operation_state = existing.get("operation_state")
-    return isinstance(operation_state, dict) and isinstance(operation_state.get("draft_add"), dict)
+    return bool(existing.get("draft_media_id")) or (
+        isinstance(operation_state, dict) and any(op in operation_state for op in ("draft_add", "draft_update"))
+    )
 
 
 def run_checkpointed_operation(
@@ -1388,6 +1421,11 @@ def validate_resume_receipt(
             )
 
     operation_state = run.get("operation_state")
+    if isinstance(operation_state, dict) and "draft_update" in operation_state:
+        # The ID predates this write. It cannot prove the update succeeded.
+        if operation_state_value(run, "draft_update") != "succeeded" or not run.get("draft_media_id"):
+            raise SystemExit("Cannot resume an unconfirmed draft_update. Check WeChat and the previous receipt first.")
+        return run["draft_media_id"]
     draft_entry = operation_state.get("draft_add") if isinstance(operation_state, dict) else None
     if not isinstance(draft_entry, dict):
         raise SystemExit("Cannot resume: existing result receipt has no draft_add operation state.")
@@ -1417,6 +1455,8 @@ def resume_publish_run(
     if not out.exists():
         raise SystemExit(f"--resume requires an existing --out result: {out}")
     run = read_json(out)
+    if args.update_draft != (run.get("operation") == "draft/update"):
+        raise SystemExit("Use the original create or update mode to resume this receipt.")
     media_id = validate_resume_receipt(out, run, args.manifest, account)
     preview_args, stored_env_file = validate_resume_side_effect_parameters(run, args, env_file)
     settle_issue(out, run, manifest, stored_env_file)
@@ -1450,6 +1490,7 @@ def resume_publish_run(
                 validation["title"],
                 access_token,
                 validation["table_count"],
+                run.get("expected_update"),
             ),
         )
     if operation_requested(run, "send_preview") and operation_state_value(run, "send_preview") != "succeeded":
@@ -1475,6 +1516,7 @@ def create_publish_run(
     account: dict[str, str],
     content_html: str,
     validation: dict[str, Any],
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     try:
         validate_source_freshness(manifest)
@@ -1490,8 +1532,21 @@ def create_publish_run(
     access_token = get_access_token(args, config, account)
     if args.check_draft_switch:
         run["draft_switch"] = check_or_open_draft_switch(access_token, args.open_draft_switch)
+    operation = "draft_update" if previous else "draft_add"
+    if previous:
+        media_id = previous["draft_media_id"]
+        check_update_target(previous, access_token)
+        run["draft_media_id"] = media_id
     uploaded_content_html, body_uploads = upload_body_images(content_html, access_token)
-    cover_upload = upload_cover(manifest, access_token)
+    # A text-only revision should not consume another permanent cover material.
+    cover = manifest.get("wechat_cover") or manifest["cover"]
+    cover_hash = hashlib.sha256(cover["src"].encode()).hexdigest()
+    cached = (previous or {}).get("cover_upload") or {}
+    if (previous and cached.get("source_sha256") == cover_hash
+            and cached.get("thumb_media_id") == previous["draft_payload_summary"]["thumb_media_id"]):
+        cover_upload = cached
+    else:
+        cover_upload = upload_cover(manifest, access_token)
     crop_values = manifest_cover_crop_values(manifest, int(cover_upload["width"]), int(cover_upload["height"]))
     draft_payload = build_draft_payload(
         manifest,
@@ -1505,6 +1560,7 @@ def create_publish_run(
             "body_upload_count": len(body_uploads),
             "body_uploads": body_uploads,
             "cover_upload": {
+                "source_sha256": cover_hash,
                 "thumb_media_id": cover_upload["thumb_media_id"],
                 "url": cover_upload.get("url", ""),
                 "width": cover_upload.get("width", ""),
@@ -1520,7 +1576,18 @@ def create_publish_run(
         if not env_file:
             raise SystemExit("Missing counter env file.")
         reserve_issue(manifest, env_file, out, run)
-    run_state.mark_started(run, "draft_add")
+    if previous:
+        run["expected_update"] = {
+            "article_count": 1,
+            "thumb_media_id": cover_upload["thumb_media_id"],
+            "text_sha256": text_digest(uploaded_content_html),
+            "paragraph_layout": paragraph_layout(uploaded_content_html),
+            "image_count": len(IMG_TAG_RE.findall(uploaded_content_html)),
+        }
+        backup = out.with_suffix(f".before-{secrets.token_hex(8)}.json")
+        write_json(backup, previous)
+        run["previous_receipt"] = str(backup)
+    run_state.mark_started(run, operation)
     run["status"] = "unknown"
     try:
         run_state.checkpoint(out, run)
@@ -1528,23 +1595,30 @@ def create_publish_run(
         release_reservation(run, manifest, env_file)
         raise
     try:
-        media_id = create_draft(draft_payload, access_token)
+        if previous:
+            response = api_post_json("/cgi-bin/draft/update", {
+                "media_id": media_id, "index": 0, "articles": draft_payload["articles"][0],
+            }, access_token)
+            if response.get("errcode") != 0:
+                raise RuntimeError("Missing explicit draft/update acknowledgement. Check WeChat before retrying.")
+        else:
+            media_id = create_draft(draft_payload, access_token)
         if not media_id or not media_id.strip():
             raise RuntimeError("No draft ID was returned. The draft outcome is unknown.")
     except WeChatRejected as exc:
-        run_state.mark_failed(run, "draft_add", exc)
+        run_state.mark_failed(run, operation, exc)
         run["status"] = "failed"
         release_reservation(run, manifest, env_file)
         run_state.checkpoint(out, run)
         raise
     except BaseException as exc:
-        run_state.mark_unknown(run, "draft_add", exc)
+        run_state.mark_unknown(run, operation, exc)
         run["status"] = "unknown"
         run_state.checkpoint(out, run)
         raise
 
     run["draft_media_id"] = media_id
-    run_state.mark_succeeded(run, "draft_add")
+    run_state.mark_succeeded(run, operation)
     run["status"] = "partial_success"
     run["last_error"] = None
     run_state.checkpoint(out, run)
@@ -1561,6 +1635,7 @@ def create_publish_run(
                 validation["title"],
                 access_token,
                 validation["table_count"],
+                run.get("expected_update"),
             ),
         )
     if args.send_preview:
@@ -1608,12 +1683,18 @@ def main() -> None:
 
 
 def publish_locked(args: argparse.Namespace, out: Path, dry_run: bool) -> None:
-    if not args.resume and is_publish_journal(out):
-        raise SystemExit(
-            f"Refusing to overwrite existing publish receipt: {out}. Use --resume or choose a different --out path."
-        )
     manifest_bytes = args.manifest.read_bytes()
     manifest = json.loads(manifest_bytes)
+    revision = manifest_original_issue_policy(manifest) == "reuse_previous"
+    updating = args.update_draft or (dry_run and revision)
+    if revision and args.create_draft and not args.resume and manifest.get("source_markdown"):
+        raise SystemExit("Use --update-draft with the previous receipt for a packaged revision.")
+    if not args.resume and not updating and is_publish_journal(out):
+        raise SystemExit(
+            f"Refusing to overwrite existing publish receipt: {out}. Use --resume for pending work or --update-draft for a revision."
+        )
+    if updating and (not revision or manifest.get("video_handoff")):
+        raise SystemExit("Updating requires a static --same-session-revision manifest.")
     apply_original_issue_policy(args, manifest)
     config = read_config(args.config)
     env_file = find_env_file(args.manifest, args.env_file, manifest.get("env_file"))
@@ -1639,7 +1720,7 @@ def publish_locked(args: argparse.Namespace, out: Path, dry_run: bool) -> None:
         )
     args.token_cache = token_cache
 
-    content_html = str(manifest.get("content_html", ""))
+    content_html = draft_paragraphs(str(manifest.get("content_html", "")))
     validation = validate_manifest(manifest, content_html)
     source_receipt: dict[str, Any] = {}
     if not args.resume:
@@ -1648,11 +1729,23 @@ def publish_locked(args: argparse.Namespace, out: Path, dry_run: bool) -> None:
         except (OSError, ValueError) as exc:
             raise SystemExit(str(exc)) from exc
 
+    previous = None
+    if updating and not args.resume:
+        previous = previous_draft(out, args.manifest, account, source_receipt.get("source_markdown", {}).get("path"))
+        issue = manifest_original_issue(manifest, required=True)
+        if issue[2] != previous["original_issue_policy"]["issue"]:
+            raise SystemExit("Revision issue differs from the previous draft receipt.")
+        if dry_run:
+            out = out.with_suffix(".dry-run.json")
+            if is_publish_journal(out) or out == args.manifest:
+                raise SystemExit("Revision dry-run path conflicts with a live receipt or manifest.")
+
     result: dict[str, Any] = {
         "manifest": str(args.manifest),
         "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "source_fingerprint": str(manifest.get("source_fingerprint") or ""),
         "dry_run": dry_run,
+        "operation": "draft/update" if previous else "draft/add",
         "env_file": str(env_file.resolve()) if env_file and env_file.exists() else "",
         "account": {
             "selector": account.get("selector", ""),
@@ -1705,6 +1798,7 @@ def publish_locked(args: argparse.Namespace, out: Path, dry_run: bool) -> None:
             account,
             content_html,
             validation,
+            previous,
         )
     if result.get("status") == "success" and result.get("draft_media_id"):
         result["platform_workbench_update"] = sync_platform_images_to_workbench(
@@ -1715,7 +1809,8 @@ def publish_locked(args: argparse.Namespace, out: Path, dry_run: bool) -> None:
         write_json(out, result)
     print(f"Wrote {out}")
     if result.get("draft_media_id"):
-        print(f"Created draft media_id: {result['draft_media_id']}")
+        action = "Updated" if result.get("operation") == "draft/update" else "Created"
+        print(f"{action} draft media_id: {result['draft_media_id']}")
     if result.get("preview"):
         print("Preview sent.")
 

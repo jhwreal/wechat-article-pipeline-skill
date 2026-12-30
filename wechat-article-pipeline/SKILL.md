@@ -118,7 +118,7 @@ Generate listed images; package without `--missing-only`.
 
 Before platform writes, follow [pre-publish-check.md](references/pre-publish-check.md): automatically check unchecked articles unless explicitly skipped. Report findings; continue authorized delivery without pending content decisions. Do not ask permission to check. Record only completed checks.
 
-Read [publishing.md](references/publishing.md) before WeChat API calls. Dry-run first. First draft consumes its issue. Later same-conversation, same-slug drafts use `--same-session-revision`: reuse its saved signature; no advance. Never publish/group-send by default.
+Read [publishing.md](references/publishing.md) before WeChat API calls. Dry-run first. First draft consumes its issue. Re-imports across sessions require a matching receipt, `--same-session-revision` and `--update-draft`. Same ID, no advance. Stop on conflicts. Never auto-create duplicates or publish/group-send by default.
 
 Inspect every live WeChat API result immediately. On `40164` or an IP-allowlist error, stop the entire delivery chain: do not retry, upload, package, or continue to Toutiao/Xiaohongshu. Report the outbound IP, ask the user to allowlist it, end the turn, and resume only after acknowledgment.
 

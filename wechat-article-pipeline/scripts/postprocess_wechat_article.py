@@ -79,11 +79,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--same-session-revision",
         action="store_true",
-        help=(
-            "Treat this package as a revision of the same article already drafted in the current "
-            "agent conversation. Reuse the current original-issue counter minus one and do not "
-            "consume another issue when the draft is created."
-        ),
+        help="Reuse the original issue from this article's draft receipt or saved job for an in-place revision.",
     )
     parser.add_argument(
         "--remember-publisher-config",

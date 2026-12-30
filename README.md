@@ -113,7 +113,7 @@ rsync -a --exclude=".env" --exclude=".env.lock" --exclude="__pycache__/" --exclu
 2. 根据写好的文章内容生成按角色划分的图片计划
 3. 直接调用 Agent 可用的图片生成能力（如 Codex 内置图片工具）生成题图、正文配图和尾图
 4. 将文章打包成可编辑 HTML 工作台，并用相对路径引用独立图片目录；微信和小红书在复制时临时内嵌图片，头条优先使用与当前内容匹配的公众号回执 HTTPS 图片地址，缺失或失效时回退内嵌原图
-5. 如果你要求导入公众号草稿箱，再使用微信官方 API 创建草稿
+5. 如果你要求导入公众号草稿箱，再使用微信官方 API 创建或更新草稿
 6. 如果你要求三平台同步，再把同一份已确认终稿分别保存到微信、今日头条和小红书草稿
 
 ### 文稿来源
@@ -209,7 +209,9 @@ https://developers.weixin.qq.com/platform
 
 如果只绑定一个公众号，后续导入草稿时通常不需要再指定公众号名称。如果绑定了多个公众号，导入草稿前需要告诉 Agent 要导入到哪一个公众号。
 
-正文题图下方的“某某的第 N 篇原创”使用独立字段：默认账号为 `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE`，命名账号为 `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE`。它和草稿箱 API 使用的 `WECHAT_AUTHOR` 不是同一个字段。正常创建一篇全新草稿时，可以在草稿创建成功后安全递增原创篇号；重新创建或修复旧稿时可以不递增，避免错误占用新篇号。
+正文题图下方的“某某的第 N 篇原创”使用独立字段：默认账号为 `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE`，命名账号为 `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE`。它和草稿箱 API 使用的 `WECHAT_AUTHOR` 不是同一个字段。首次创建成功后，原创篇号递增一次。
+
+再次导入同一篇图文时，Agent 会核对公众号和原始回执，通过 `--update-draft` 更新原草稿，沿用草稿 ID 和原创篇号。更新后会回读正文、图片数量和排版。请保留本地回执。如果原稿找不到、账号不符或更新结果不确定，流程会暂停核对。
 
 命名账号的 `<ALIAS>` 建议只使用大写英文、数字和下划线，并避免以 `_SIGNATURE`、`_ORIGINAL`、`_PREVIEW` 结尾；这些后缀和 `AUTHOR`、`ISSUE`、`ACCOUNT` 等字段组合后会形成保留字段名。公众号展示名请放在 `WECHAT_ACCOUNT_<ALIAS>_NAME`。
 
@@ -222,8 +224,8 @@ https://developers.weixin.qq.com/platform
 3. 查询公众号草稿箱开关
 4. 上传正文内嵌图片到微信正文图片接口
 5. 上传封面图到永久素材接口
-6. 调用草稿箱接口创建草稿
-7. 可选调用 `draft/get` 验证草稿标题和条目数
+6. 首次导入调用 `draft/add`，同篇修订调用 `draft/update`
+7. 调用 `draft/get` 回读草稿，修订后必须通过核验
 
 草稿导入会把关键步骤和远端返回结果写入本地结果文件。如果草稿已经创建，但后续验证、预览或原创篇号更新失败，可以从已保存的结果继续完成剩余步骤，避免重新上传素材或重复创建草稿。对于无法确认微信端是否已经成功执行的中断，流程会停止并明确提示，而不会贸然再创建一份草稿。
 
@@ -507,7 +509,9 @@ After you have the `AppID` and `AppSecret`, give them to the agent and include t
 
 If only one Official Account is bound, future draft imports usually do not need an account name. If multiple accounts are bound, tell the agent which Official Account to use before importing a draft.
 
-The visible "author's Nth original article" label below the cover image uses separate fields: `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE` for the default account, or `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE` for named accounts. It is separate from `WECHAT_AUTHOR`, which is only for the draft API author field. For a normal new article, the issue number can be advanced safely after draft creation succeeds; recreating or repairing an older draft can leave the counter unchanged so it does not consume a new issue number.
+The visible "author's Nth original article" label below the cover image uses separate fields: `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE` for the default account, or `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE` for named accounts. It is separate from `WECHAT_AUTHOR`, which is only for the draft API author field. The first successful import advances the issue once.
+
+Keep the local receipt. When asked to re-import the same article, the agent checks the account and receipt, then uses `--update-draft` to keep the existing draft ID and issue number. Conflicts and uncertain writes stop the import for review.
 
 For named accounts, keep `<ALIAS>` to uppercase ASCII letters, numbers, and underscores, and avoid aliases ending in `_SIGNATURE`, `_ORIGINAL`, or `_PREVIEW`; those suffixes combine with field names such as `AUTHOR`, `ISSUE`, and `ACCOUNT` into reserved keys. Store the public display name in `WECHAT_ACCOUNT_<ALIAS>_NAME`.
 
@@ -520,8 +524,8 @@ When importing a draft, the agent will:
 3. Check the draft-box switch
 4. Upload embedded body images to the WeChat body-image API
 5. Upload the cover image as permanent material
-6. Create the draft through the draft-box API
-7. Optionally verify the created draft with `draft/get`
+6. Use `draft/add` for the first import and `draft/update` for revisions
+7. Read back the draft with `draft/get`. Updates require verification of the text, images and layout.
 
 Draft delivery records important steps and remote results in a local result file. If the draft was created but a later verification, preview, or issue-number update fails, the remaining work can continue from the saved result instead of uploading assets again or creating another draft. If an interruption leaves the remote outcome unknowable, the workflow stops and reports the uncertainty rather than risking a duplicate draft.
 
