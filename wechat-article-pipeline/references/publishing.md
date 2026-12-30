@@ -175,6 +175,10 @@ The publisher checks AppID, alias, manifest path, Markdown path and issue. Befor
 
 Build the payload from the latest local HTML. Never resubmit HTML returned by WeChat. The publisher preserves paragraph spacing and signature alignment, reuses an unchanged permanent cover when its hash is known, backs up the previous receipt, then calls `draft/update` at index 0. Mandatory readback checks title, text, image and table counts, cover and paragraph layout. Report the account, updated ID and result path.
 
+For body images, match SHA-256 of the original decoded bytes before compression against the same draft’s last successful receipt. Only reuse trusted WeChat image URLs. Keep local embedded sources in the manifest. Text edits, new captions, renames and reordering can reuse the same image URLs. Upload each new image once, even when it appears repeatedly. A missing fingerprint or unusable URL requires a fresh upload for that image.
+
+The receipt retains one `body_uploads` entry per image occurrence in current article order, including duplicates. `body_image_count` counts placements, `body_upload_count` counts actual uploads and `body_reuse_count` counts reused placements. The cover uses a separate material ID.
+
 After a confirmed update, resume a failed verification or preview with `--update-draft --resume --out <live-receipt>` and the unchanged manifest. An existing ID cannot confirm an interrupted write. If the write failed or its outcome is unknown, inspect WeChat and the saved `previous_receipt` before any retry.
 
 ### Optional preview
@@ -197,7 +201,7 @@ The first import follows these steps.
 
 1. Read the selected account credentials from `.env`, then obtain `access_token` from `cgi-bin/stable_token`, reusing a valid account-specific local cache when possible.
 2. Optionally check the draft switch through `cgi-bin/draft/switch?checkonly=1`.
-3. Upload every `data:image` in `content_html` through `cgi-bin/media/uploadimg`.
+3. Upload each distinct body image once through `cgi-bin/media/uploadimg`.
 4. Replace article image `src` values with WeChat image URLs.
 5. Upload the cover through `cgi-bin/material/add_material?type=image`.
 6. Build the `articles[0]` payload and call `cgi-bin/draft/add`.

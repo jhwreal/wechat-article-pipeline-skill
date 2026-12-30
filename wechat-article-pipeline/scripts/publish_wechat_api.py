@@ -44,6 +44,7 @@ MAX_BODY_IMAGE_BYTES = 1024 * 1024
 BODY_IMAGE_TARGET_BYTES = 900 * 1024
 DATA_IMAGE_HEADER_RE = re.compile(r"^data:(image/[a-z0-9.+-]+);base64$", re.I)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+WECHAT_BODY_URL_RE = re.compile(r"""https?://mmbiz\.qpic\.cn/[^"'<>\\\s\x00-\x1f\x7f]+""")
 URL_CONTROL_RE = re.compile(r"[\x00-\x20\x7f]+")
 URL_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*$", re.I)
 DATA_IMAGE_PREFIX = "data:image/"
@@ -361,6 +362,10 @@ def decode_data_image_payload(data_uri: str) -> tuple[str, bytes]:
 
 def decode_data_image(data_uri: str, suffix_hint: str) -> LocalImage:
     mime, raw = decode_data_image_payload(data_uri)
+    return materialize_image(mime, raw, suffix_hint)
+
+
+def materialize_image(mime: str, raw: bytes, suffix_hint: str) -> LocalImage:
     suffix = mimetypes.guess_extension(mime) or f".{suffix_hint}"
     tmp = tempfile.NamedTemporaryFile(prefix="wechat-image-", suffix=suffix, delete=False)
     tmp.write(raw)
@@ -652,21 +657,52 @@ def normalize_body_image_with_sips(image: LocalImage, pillow_exc: Exception) -> 
     raise SystemExit(f"Could not compress body image {image.path} under 1MB.")
 
 
-def upload_body_images(content_html: str, access_token: str) -> tuple[str, list[dict[str, str]]]:
+def reusable_body_urls(previous: dict[str, Any]) -> dict[str, str]:
+    """Only use image mappings from the account- and article-checked live receipt."""
+    entries = previous.get("body_uploads")
+    if not isinstance(entries, list):
+        return {}
+    urls = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("kind") != "body":
+            continue
+        digest, url = entry.get("source_sha256"), entry.get("url")
+        if (isinstance(digest, str) and SHA256_RE.fullmatch(digest)
+                and isinstance(url, str) and WECHAT_BODY_URL_RE.fullmatch(url)):
+            urls[digest] = url
+    return urls
+
+
+def upload_body_images(
+    content_html: str, access_token: str, previous: dict[str, Any] | None = None,
+) -> tuple[str, list[dict[str, str]]]:
+    # One entry per occurrence, in current HTML order, for the workbench clipboard.
     uploads: list[dict[str, str]] = []
+    urls = reusable_body_urls(previous) if previous else {}
 
     def replace(match: re.Match[str]) -> str:
         quote = match.group(1)
-        data_uri = match.group(2)
-        source_image = decode_data_image(data_uri, "png")
+        mime, raw = decode_data_image_payload(match.group(2))
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest in urls:
+            url = urls[digest]
+            uploads.append({"kind": "body", "source_sha256": digest, "url": url, "reused": "true"})
+            return f"src={quote}{url}{quote}"
+
+        source_image = materialize_image(mime, raw, "png")
         image: LocalImage | None = None
         upload: dict[str, str] | None = None
         try:
             image = normalize_body_image(source_image)
             resp = api_post_multipart("/cgi-bin/media/uploadimg", {}, {"media": image}, access_token)
             url = str(resp["url"])
+            if not WECHAT_BODY_URL_RE.fullmatch(url):
+                raise RuntimeError("Unexpected WeChat body image URL from uploadimg.")
+            urls[digest] = url
             upload = {
                 "kind": "body",
+                "source_sha256": digest,
+                "reused": "false",
                 "local_path": str(image.path),
                 "url": url,
                 "original_bytes": str(source_image.original_bytes or source_image.path.stat().st_size),
@@ -1537,7 +1573,10 @@ def create_publish_run(
         media_id = previous["draft_media_id"]
         check_update_target(previous, access_token)
         run["draft_media_id"] = media_id
-    uploaded_content_html, body_uploads = upload_body_images(content_html, access_token)
+        uploaded_content_html, body_uploads = upload_body_images(content_html, access_token, previous)
+    else:
+        uploaded_content_html, body_uploads = upload_body_images(content_html, access_token)
+    reused_count = sum(item.get("reused") == "true" for item in body_uploads)
     # A text-only revision should not consume another permanent cover material.
     cover = manifest.get("wechat_cover") or manifest["cover"]
     cover_hash = hashlib.sha256(cover["src"].encode()).hexdigest()
@@ -1557,7 +1596,9 @@ def create_publish_run(
     )
     run.update(
         {
-            "body_upload_count": len(body_uploads),
+            "body_image_count": len(body_uploads),
+            "body_upload_count": len(body_uploads) - reused_count,
+            "body_reuse_count": reused_count,
             "body_uploads": body_uploads,
             "cover_upload": {
                 "source_sha256": cover_hash,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -122,6 +123,72 @@ class DraftRevisionTest(unittest.TestCase):
         self.assertIn("正文 改稿", self.remote[0]["content"])
         self.assertNotIn("初稿", self.remote[0]["content"])
         self.assertEqual(json.loads(self.out.read_bytes())["draft_verification"]["image_count"], 1)
+
+    def test_text_edits_reordering_replacement_and_duplicates(self):
+        a = json.loads(self.manifest.read_bytes())["cover"]["src"]
+        b = ("data:image/png;base64,"
+             "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=")
+        url_a = "http://mmbiz.qpic.cn/a/0?wx_fmt=png"
+        url_b = "https://mmbiz.qpic.cn/b/0"
+        upload = self.patch("api_post_multipart", side_effect=[{"url": url_a}, {"url": url_b}])
+        normalize = self.patch("normalize_body_image", wraps=api.normalize_body_image)
+        for text, sources, expected, calls in (
+            ("旧文", [a, a], [url_a, url_a], 1),
+            ("改字", [a, a], [url_a, url_a], 0),
+            ("换图", [a, b], [url_a, url_b], 1),
+            ("调序", [b, a], [url_b, url_a], 0),
+            ("删图", [b], [url_b], 0),
+        ):
+            with self.subTest(text=text):
+                self.package(text)
+                payload = json.loads(self.manifest.read_bytes())
+                payload["content_html"] += "".join(
+                    f'<p><img alt="{text}-{i}" src="{src}" /></p>' for i, src in enumerate(sources))
+                self.manifest.write_text(json.dumps(payload))
+                upload.reset_mock()
+                normalize.reset_mock()
+                self.publish("--update-draft")
+                self.assertEqual(upload.call_count, calls)
+                self.assertEqual(normalize.call_count, calls)
+                self.upload.assert_not_called()
+                receipt = json.loads(self.out.read_bytes())
+                self.assertEqual(receipt["body_upload_count"], calls)
+                self.assertEqual(receipt["body_reuse_count"], len(sources) - calls)
+                self.assertEqual(receipt["body_image_count"], len(sources))
+                self.assertEqual([entry["url"] for entry in receipt["body_uploads"]], expected)
+                self.assertEqual([entry["source_sha256"] for entry in receipt["body_uploads"]],
+                                 [hashlib.sha256(base64.b64decode(src.split(",")[1])).hexdigest() for src in sources])
+                content = self.remote[0]["content"]
+                self.assertEqual([m[1] for m in api.IMG_SRC_RE.findall(content)], expected)
+                self.assertIn(f'alt="{text}-0"', content)
+                self.assertEqual(api.workbench_builder.platform_image_urls_from_wechat_result(receipt),
+                                 [url.replace("http:", "https:") for url in expected])
+                self.assertEqual(self.counter, self.env.read_bytes())
+
+    def test_first_import_populates_reusable_image_hashes(self):
+        image = json.loads(self.manifest.read_bytes())["cover"]["src"]
+        html = f'<p><img src="{image}" /></p>'
+        url = "https://mmbiz.qpic.cn/first/0"
+        upload = self.patch("api_post_multipart", return_value={"url": url})
+        original, entries = api.upload_body_images(html, "token")
+        self.assertEqual(entries[0]["source_sha256"], hashlib.sha256(self.cover.read_bytes()).hexdigest())
+        revised, reused = api.upload_body_images(html, "token", {"body_uploads": entries})
+        self.assertEqual(original, revised)
+        self.assertEqual(reused[0]["url"], url)
+        upload.assert_called_once()
+
+    def test_legacy_missing_invalid_or_untrusted_mapping_is_a_cache_miss(self):
+        image = json.loads(self.manifest.read_bytes())["cover"]["src"]
+        digest = hashlib.sha256(self.cover.read_bytes()).hexdigest()
+        valid = {"kind": "body", "source_sha256": digest, "url": "https://mmbiz.qpic.cn/ok/0"}
+        unsafe = [None, {}, {"kind": "body", "url": valid["url"]},
+                  {**valid, "source_sha256": "bad"}, {**valid, "kind": "cover"},
+                  {**valid, "url": "https://mmbiz.qpic.cn.evil.invalid/0"},
+                  {**valid, "url": 'https://mmbiz.qpic.cn/x" onload="bad'}]
+        upload = self.patch("api_post_multipart", return_value={"url": "https://mmbiz.qpic.cn/fresh/0"})
+        html, _ = api.upload_body_images(f'<img src="{image}">', "token", {"body_uploads": unsafe})
+        upload.assert_called_once()
+        self.assertEqual(html, '<img src="https://mmbiz.qpic.cn/fresh/0">')
 
     def test_mismatch_or_missing_receipt_never_creates(self):
         for field, value in (("account", {"appid": "other"}), ("source_markdown", {"path": "/other"}),

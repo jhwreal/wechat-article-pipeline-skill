@@ -222,7 +222,7 @@ https://developers.weixin.qq.com/platform
 1. 从 `.env` 读取所选公众号的 AppID/AppSecret
 2. 获取或复用该公众号专属的 stable access token 缓存
 3. 查询公众号草稿箱开关
-4. 上传正文内嵌图片到微信正文图片接口
+4. 按原图内容复用同篇上次成功上传的微信图片地址。只改文字、图注或顺序时无需重传，有新图时每张只传一次。旧回执缺少图片指纹时需补传一次
 5. 上传封面图到永久素材接口
 6. 首次导入调用 `draft/add`，同篇修订调用 `draft/update`
 7. 调用 `draft/get` 回读草稿，修订后必须通过核验
@@ -522,7 +522,7 @@ When importing a draft, the agent will:
 1. Read the selected account credentials from `.env`
 2. Fetch or reuse an account-specific stable access token
 3. Check the draft-box switch
-4. Upload embedded body images to the WeChat body-image API
+4. Reuse unchanged body images from the same draft’s last successful receipt. Text and order changes skip uploads. Each new image uploads once. Older receipts without image hashes require one fresh upload.
 5. Upload the cover image as permanent material
 6. Use `draft/add` for the first import and `draft/update` for revisions
 7. Read back the draft with `draft/get`. Updates require verification of the text, images and layout.
