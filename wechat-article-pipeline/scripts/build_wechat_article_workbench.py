@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import unquote, unquote_to_bytes
 
 import release_info
-from workbench_video import preview_videos
+from workbench_video import GIF_MAX_BYTES, preview_videos
 from article_core import extract_title, require_title, image_matches, image_target, local_image_path
 from atomic_files import atomic_write_bytes, atomic_write_text
 from platform_assets import (
@@ -479,6 +479,48 @@ def clipboard_assets_path(out_path: Path) -> Path:
     return out_path.with_name(f"{out_path.stem}.clipboard-assets.js")
 
 
+def validate_gif_sizes(markdown: str, visuals: dict, job_dir: Path, out_path: Path) -> None:
+    """Preflight video previews before replacing an existing article package."""
+    def is_inline_gif(uri: str) -> bool:
+        return uri.partition(",")[0].split(";", 1)[0].lower() == "data:image/gif"
+
+    def check(name: str, size: int) -> None:
+        if size > GIF_MAX_BYTES:
+            raise ValueError(
+                f"GIF {name} 共 {size:,} 字节，超过 10 MB。请用 make_video_gif.py "
+                "从源视频重新生成，保留清晰度并截短尾部。"
+            )
+
+    for name, spec in visuals.items():
+        if not isinstance(spec, dict):
+            continue
+        if spec.get("path"):
+            path = job_dir / spec["path"]
+            if path.suffix.lower() == ".gif" and path.is_file():
+                check(path.name, path.stat().st_size)
+        elif is_inline_gif(spec.get("data_uri") or ""):
+            check(name, len(decode_data_uri(spec["data_uri"])[0]))
+        elif spec.get("mime_type") == "image/gif" and "base64" in spec:
+            check(name, len(base64.b64decode(spec["base64"])))
+
+    directories = tuple(dict.fromkeys((out_path.resolve().parent, job_dir.resolve())))
+    for match in image_matches(markdown):
+        ref = image_target(match)
+        if is_inline_gif(ref):
+            check("内嵌动图", len(decode_data_uri(ref)[0]))
+            continue
+        if ref.startswith("data:") or not unquote(ref).lower().endswith(".gif") or "://" in ref:
+            continue
+        for directory in directories:
+            try:
+                path = local_image_path(ref, directory)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if path.is_file():
+                check(ref, path.stat().st_size)
+                break
+
+
 def markdown_clipboard_image(reference: str, directories: tuple[Path, ...]) -> str:
     """Only auto-embed relative bitmaps from the document or workspace image tree."""
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", reference):
@@ -542,6 +584,7 @@ def write_clipboard_assets(
     job_dir: Path,
     markdown: str = "",
 ) -> str:
+    validate_gif_sizes(markdown, visuals, job_dir, out_path)
     content = clipboard_assets_text(out_path, rendered_visuals, visuals, job_dir, markdown)
     if not content:
         return ""

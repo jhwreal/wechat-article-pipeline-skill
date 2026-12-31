@@ -246,6 +246,8 @@ https://developers.weixin.qq.com/platform
 
 正文里的 GIF 独占一段，配套 MP4 放在 `image/<slug>/` 或其 `source/` 下并与 GIF 同名。微信预览可播放和拖动视频，其他平台预览及图文复制保留 GIF。不同文件名可通过视频清单配对。旧工作台重新打包后生效。
 
+用 `scripts/make_video_gif.py` 从完整视频制作动图预览，需要 FFmpeg 和 ffprobe。每张 GIF 最多 10,000,000 字节，优先保留清晰度，长片从尾部截短。打包时会再次检查大小。
+
 1. **自动下载最高清晰度并把关画质**：自动下载可用最高清晰度原片（优先官网无水印或高清源），若最高可用画质偏低则主动提醒用户注意；保持原视频横竖屏比例。
 2. **默认视频优先，正文只写出处不写内部处理注释**：在合适段落默认优先放视频；正文和图注只写干净的出处（例如“视频来源：……”），禁止写入“已去除平台标志”“保留高清原片画质”“高清原片已留存”等内部制作过程注释（见 `writing-donts.md` 的 W002）。
 3. **今日头条专属 GIF 工作台（≤ 10MB）**：因今日头条无法直接粘贴本地视频，用户要求同步生成视频转 GIF 工作台时，将每段视频转成的 GIF 严格压缩在 **10MB 以内**，并自动随静态图一起内嵌进 `.clipboard-assets.js`，输出今日头条专属动图工作台 HTML 供直接复制粘贴。
@@ -547,6 +549,8 @@ WeChat's official permanent video API (`add_material?type=video`) yields `apiv_`
 When an article needs video materials, follow [video-materials.md](wechat-article-pipeline/references/video-materials.md):
 
 Place a GIF in its own Markdown paragraph and keep the matching MP4 under `image/<slug>/` or its `source/` directory. The WeChat preview plays the video with seek controls. Other previews and rich copy keep the GIF. A video plan can pair different filenames. Rebuild existing workbenches to enable playback.
+
+Use `scripts/make_video_gif.py` with FFmpeg and ffprobe to create previews up to 10,000,000 bytes each. Long clips retain clarity by dropping frames from the end. Packaging checks the size again.
 
 1. **Auto-download highest quality & warn on low quality**: automatically download the highest available HD video source (preferring clean official masters) while preserving native orientation; proactively warn the user if only low-quality footage is available.
 2. **Video-first placement with source-only captions**: prefer placing videos directly in appropriate body sections; write only clean source attribution in prose and captions, never internal processing annotations such as watermark removal or quality notes (`W002` in `writing-donts.md`).

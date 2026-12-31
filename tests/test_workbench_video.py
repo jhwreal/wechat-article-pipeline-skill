@@ -8,14 +8,17 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "wechat-article-pipeline/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import build_wechat_article_workbench as builder
+import make_video_gif
 import package_wechat_article_bundle as bundle
 import serve_wechat_workbench as server
+from workbench_document import validate_pasted_image
 from workbench_video import preview_videos
 
 
@@ -61,6 +64,55 @@ class WorkbenchVideoTest(unittest.TestCase):
             self.assertNotIn(str(self.movie), page)
         self.assertIn("data:image/gif;base64,", doc.clipboard_path.read_text())
         self.assertNotIn(".mp4", doc.clipboard_path.read_text())
+
+    def test_gif_limit_applies_per_file_before_packaging_and_paste(self):
+        payload = self.gif.read_bytes()
+        with self.gif.open("ab") as stream:
+            stream.truncate(10_000_000)
+        builder.validate_gif_sizes(self.markdown, {}, self.html.parent, self.html)
+        self.assertEqual(validate_pasted_image(self.gif.read_bytes(), "image/gif"), ".gif")
+        with self.gif.open("ab") as stream:
+            stream.write(b"x")
+        with self.assertRaisesRegex(ValueError, "10 MB"):
+            validate_pasted_image(self.gif.read_bytes(), "image/gif")
+        with self.assertRaisesRegex(ValueError, "10,000,001"):
+            builder.write_clipboard_assets(self.html, {}, {}, self.html.parent, self.markdown)
+        self.assertFalse(builder.clipboard_assets_path(self.html).exists())
+        with self.assertRaisesRegex(ValueError, "10 MB"):
+            builder.validate_gif_sizes("", {"clip": {"path": self.ref}}, self.html.parent, self.html)
+        builder.validate_gif_sizes(f"```\n{self.markdown}\n```", {}, self.html.parent, self.html)
+        with patch.object(builder, "GIF_MAX_BYTES", len(payload) - 1):
+            uri = builder.ensure_data_uri(payload, "image/gif")
+            with self.assertRaisesRegex(ValueError, "10 MB"):
+                builder.validate_gif_sizes(f"![图]({uri})", {}, self.html.parent, self.html)
+
+    def test_encoder_retries_packet_overshoot_and_protects_existing_files(self):
+        original = self.gif.read_bytes()
+        budgets = []
+
+        def encode(source, target, budget):
+            self.assertEqual(source, self.movie)
+            budgets.append(budget)
+            with target.open("wb") as output:
+                output.truncate(10_000_001 if len(budgets) == 1 else 9_900_000)
+
+        with patch.object(make_video_gif, "encode", side_effect=encode), \
+                patch.object(make_video_gif, "inspect_gif", return_value={"frames": 12}):
+            with self.assertRaises(ValueError):
+                make_video_gif.make_preview(self.movie, self.gif)
+            self.assertEqual(self.gif.read_bytes(), original)
+            make_video_gif.make_preview(self.movie, self.gif, replace=True)
+        self.assertEqual(len(budgets), 2)
+        self.assertLess(budgets[1], budgets[0])
+        self.assertEqual(self.gif.stat().st_size, 9_900_000)
+        self.assertEqual(self.movie.read_bytes(), self.data)
+
+    def test_failed_encode_preserves_previous_preview(self):
+        original = self.gif.read_bytes()
+        with patch.object(make_video_gif, "encode", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                make_video_gif.make_preview(self.movie, self.gif, replace=True)
+        self.assertEqual(self.gif.read_bytes(), original)
 
     def test_late_pair_and_deleted_reference(self):
         doc = self.build("# 标题")

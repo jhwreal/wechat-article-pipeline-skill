@@ -9,6 +9,8 @@ from urllib.parse import quote
 
 from article_core import image_matches, image_target, local_image_path
 
+GIF_MAX_BYTES = 10_000_000
+
 
 def planned_videos(html: Path) -> dict[str, Path]:
     """A publishing plan can pair differently named files. Never expose absolute paths."""

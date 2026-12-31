@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import quote
 
 import build_wechat_article_workbench as builder
-from workbench_video import preview_videos, video_url
+from workbench_video import GIF_MAX_BYTES, preview_videos, video_url
 import wechat_account_config as account_config
 from atomic_files import locked_file, atomic_replace, atomic_write_bytes, atomic_write_text, fsync_directory
 
@@ -216,7 +216,8 @@ def validate_pasted_image(payload: bytes, mime_type: str) -> str:
         raise ValueError("unsupported image type; use PNG, JPEG, WebP, or GIF")
     if not payload:
         raise ValueError("pasted image is empty")
-    if len(payload) > MAX_ASSET_BYTES:
+    limit = GIF_MAX_BYTES if mime_type == "image/gif" else MAX_ASSET_BYTES
+    if len(payload) > limit:
         raise ValueError("pasted image exceeds the 10 MB limit")
 
     signatures = {

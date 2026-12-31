@@ -846,6 +846,7 @@ def main() -> None:
     job["storage_key"] = args.storage_key or make_content_storage_key(page_title or slug_source, markdown, job["visuals"])
     job["source_markdown"] = source_snapshot
 
+    builder.validate_gif_sizes(job["article_markdown"], job["visuals"], job_out.parent, args.out)
     atomic_write_text(job_out, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
 
     render_html(
