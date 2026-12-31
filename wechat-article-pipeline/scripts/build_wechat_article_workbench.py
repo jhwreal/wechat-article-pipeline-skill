@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import unquote, unquote_to_bytes
 
 import release_info
+from workbench_video import preview_videos
 from article_core import extract_title, require_title, image_matches, image_target, local_image_path
 from atomic_files import atomic_write_bytes, atomic_write_text
 from platform_assets import (
@@ -97,12 +98,27 @@ def companion_job_path(html: Path, workspace: Path | None = None) -> Path:
     return candidate
 
 
+def embed_video_player(html_text: str, videos: dict[str, str]) -> str:
+    marker = "    /* WORKBENCH_VIDEO_JS */"
+    if not videos or marker not in html_text:
+        return html_text
+    player = Path(__file__).resolve().parents[1] / "assets" / "workbench-video.js"
+    return html_text.replace(marker, player.read_text(encoding="utf-8"), 1)
+
+
 def replace_bootstrap(html_text: str, updates: dict[str, Any]) -> str:
     matches = list(BOOTSTRAP_RE.finditer(html_text))
     if len(matches) > 1: raise ValueError("duplicate wechat-bootstrap nodes")
     if len(matches) == 1:
         current = json.loads(matches[0].group(1)); current.update(updates)
-        return html_text[:matches[0].start(1)] + html_safe_json(current) + html_text[matches[0].end(1):]
+        prefix = html_text[:matches[0].start(1)]
+        suffix = html_text[matches[0].end(1):]
+        if "previewVideos" in updates:
+            if updates["previewVideos"]:
+                suffix = embed_video_player(suffix, updates["previewVideos"])
+            else:
+                current.pop("previewVideos", None)
+        return prefix + html_safe_json(current) + suffix
     return html_text
 
 
@@ -362,6 +378,7 @@ def apply_template(
     build_info: dict[str, Any] | None = None,
     platform_adapters: dict[str, dict[str, Any]] | None = None,
     source_job_fingerprint: str | None = None,
+    output_path: Path | None = None,
 ) -> str:
     markdown, markdown_metadata = split_front_matter(markdown)
     article_metadata = job.get("article_metadata") or markdown_metadata
@@ -406,6 +423,11 @@ def apply_template(
         "buildInfo": build_info or release_info.workbench_build_info(DEFAULT_TEMPLATE),
         "clipboardAssetsScript": str(job.get("clipboard_assets_script", "")).strip(),
     }
+    if output_path:
+        videos = preview_videos(output_path, markdown)
+        if videos:
+            bootstrap["previewVideos"] = videos
+            html_text = embed_video_player(html_text, videos)
     if html_text.count("{{BOOTSTRAP_JSON}}") != 1: raise ValueError("expected exactly one {{BOOTSTRAP_JSON}} placeholder")
     html_text = html_text.replace("{{BOOTSTRAP_JSON}}", html_safe_json(bootstrap), 1)
     controller_path = Path(__file__).resolve().parents[1] / "assets" / "workbench-save-controller.js"
@@ -601,6 +623,7 @@ def main() -> None:
         build_info=release_info.workbench_build_info(args.template),
         platform_adapters=release_info.platform_adapters(),
         source_job_fingerprint=source_job_fingerprint,
+        output_path=args.out,
     )
 
     args.out.parent.mkdir(parents=True, exist_ok=True)

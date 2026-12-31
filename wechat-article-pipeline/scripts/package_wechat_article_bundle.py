@@ -659,6 +659,7 @@ def render_html(job: dict, job_path: Path, out_path: Path, template_path: Path, 
         build_info=release_info.workbench_build_info(template_path),
         platform_adapters=release_info.platform_adapters(),
         source_job_fingerprint=source_job_fingerprint,
+        output_path=out_path,
     )
     validate_workbench_html(html, expected_visual_count)
     if job_path.resolve() != out_path.with_suffix(".job.json").resolve():

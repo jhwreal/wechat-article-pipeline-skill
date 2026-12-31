@@ -429,7 +429,6 @@
       white-space: nowrap;
       font-size: 14px;
     }
-    /* Small comparison tables wrap in place; wide tables retain horizontal scrolling. */
     .preview table:not(:has(tr > :nth-child(5))) {
       display: table;
       table-layout: fixed;
@@ -444,7 +443,7 @@
       word-break: normal;
       vertical-align: middle;
     }
-    .preview img {
+    .preview img, .preview video {
       max-width: 100%;
       display: block;
       margin: 22px auto;
@@ -905,6 +904,7 @@
       return root;
     }
 
+    /* WORKBENCH_VIDEO_JS */
     function buildPlatformPreviewHtml(target = activePlatform) {
       return createSemanticArticleRoot(target).innerHTML.trim();
     }
@@ -1041,7 +1041,6 @@
         'overflow-wrap:anywhere'
       ].join(';');
 
-      // Export block code separately from inline code.
       root.querySelectorAll('pre').forEach(pre => {
         const code = pre.querySelector('code');
         const codeText = code ? code.textContent : pre.textContent;
@@ -1526,7 +1525,7 @@
 
     function setPreviewEditingEnabled(enabled) {
       preview.querySelectorAll('[data-preview-editable="true"]').forEach(block => {
-        const canEdit = enabled && !block.querySelector('img');
+        const canEdit = enabled && !block.querySelector('img,video');
         block.contentEditable = canEdit ? 'true' : 'false';
         block.spellcheck = canEdit;
       });
@@ -1717,7 +1716,7 @@
     }
 
     function syncPreviewBlockToMarkdown(block, shouldSave = true) {
-      if (!block || block.contentEditable !== 'true' || !persistenceReady) return false;
+      if (!block || block.contentEditable !== 'true' || !persistenceReady || block.querySelector('video')) return false;
       const start = Number(block.dataset.sourceStart);
       const end = Number(block.dataset.sourceEnd);
       if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end > editor.value.length) {
@@ -1764,6 +1763,7 @@
       pendingPreviewRender = null;
       syncPlatformPresentation();
       preview.innerHTML = buildPlatformPreviewHtml(activePlatform);
+      if (activePlatform === 'wechat' && BOOTSTRAP.previewVideos) mountPreviewVideos(preview, BOOTSTRAP.previewVideos);
       invalidatePreviewLayout();
       setPreviewEditingEnabled(persistenceReady);
       updateEditorStats();
@@ -2572,7 +2572,7 @@
     preview.addEventListener('focusout', () => {
       flushPreviewBlockSync();
       setTimeout(() => {
-        if (closestEditablePreviewBlock(document.activeElement)) return;
+        if (document.activeElement?.matches('video') || closestEditablePreviewBlock(document.activeElement)) return;
         if (document.activeElement === editor) {
           updatePreview('editor', 'caret');
         } else {

@@ -114,7 +114,7 @@ test('browser div line wrappers become markdown line breaks', () => {
 
 test('preview editing is enabled without a toolbar and excludes fragile blocks', () => {
   assert.match(template, /data-preview-editable="true"/);
-  assert.match(template, /block\.querySelector\('img'\)/);
+  assert.match(template, /block\.querySelector\('img,video'\)/);
   assert.match(template, /preview\.addEventListener\('input'/);
   assert.match(template, /syncPreviewBlockToMarkdown/);
   assert.match(template, /new MutationObserver/);
@@ -133,4 +133,46 @@ test('all platform text blocks are editable only while persistence is available'
     enable(false);
     assert.equal(blocks[0].contentEditable, 'false');
   }
+});
+
+test('playing a movie cannot replace the original Markdown with an empty paragraph', () => {
+  const source = fs.readFileSync(new URL('../wechat-article-pipeline/assets/workbench-video.js', import.meta.url), 'utf8');
+  const events = {};
+  const player = {
+    setAttribute() {},
+    style: {},
+    addEventListener(name, fn) { events[name] = fn; },
+    replaceWith(node) { block.child = node; }
+  };
+  const block = {
+    contentEditable: 'true',
+    textContent: '',
+    removeAttribute(name) { assert.equal(name, 'data-preview-editable'); },
+    querySelector(selector) { return selector.includes('video') && this.child === player; }
+  };
+  const image = {
+    parentElement: block,
+    getAttribute: () => 'a.gif',
+    replaceWith(node) { block.child = node; }
+  };
+  const root = { querySelectorAll: () => [image] };
+  const mount = new Function('document', source + '\nreturn mountPreviewVideos;')({createElement: () => player});
+  mount(root, {'a.gif': 'a.mp4'});
+  assert.equal(block.contentEditable, 'false');
+  assert.equal(player.src, 'a.mp4');
+  assert.equal(player.poster, 'a.gif');
+  for (const name of ['pointerdown', 'click', 'focusout']) {
+    let stopped = false;
+    events[name]({stopPropagation() { stopped = true; }});
+    assert.equal(stopped, true);
+  }
+  // The write-back guard must hold even if a browser re-enables editing.
+  block.contentEditable = 'true';
+  const editor = { value: '![图](a.gif)' };
+  const sync = new Function('editor', 'persistenceReady',
+    extractFunction('syncPreviewBlockToMarkdown') + ';return syncPreviewBlockToMarkdown;')(editor, true);
+  assert.equal(sync(block), false);
+  assert.equal(editor.value, '![图](a.gif)');
+  events.error();
+  assert.equal(block.child, image);
 });
