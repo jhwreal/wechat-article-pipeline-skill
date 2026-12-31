@@ -21,6 +21,9 @@ dist/
 .env.*
 !.env.example
 
+# Local API keys (keys/openai.env)
+/keys/
+
 # Generated article outputs
 image/
 files/
