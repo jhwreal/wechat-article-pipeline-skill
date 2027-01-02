@@ -9,6 +9,8 @@ Create/check local articles. Create external drafts or publish only when request
 
 ## Core Decisions
 
+- When the user explicitly requests AGY drafting (“用 AGY 写一篇文章” or “write an article with AGY”), or when acting as the AGY writer, follow the [AGY drafting guide](references/agy.md). Skip this guide for other tasks.
+- If AGY drafting encounters a permission or approval block, pause and ask the user directly in chat. Explain what access is needed and what would be shared with whom. Wait for explicit authorization before requesting the same operation again. Never change the workflow to get past a block.
 - For article "检查" or "检查一下", read [Check Mode](references/article-check.md) before drafting. Report findings and improvements; edit only when requested. Respect narrower checks.
 - When the user asks to annotate a term, follow [annotations.md](references/annotations.md): use “（注1）” in the text and numbered explanations in a final appendix.
 - Read [writing-donts.md](references/writing-donts.md) before drafting or revising; check articles against it before delivery, repackaging, or publishing, preserving its contextual scope and user-text rules.
@@ -18,7 +20,7 @@ Create/check local articles. Create external drafts or publish only when request
 - Enable secretary mode only on explicit "打开秘书模式", for this request; read [style-guide.md](references/style-guide.md). Do not mention it unless asked.
 - Infer briefs from rough ideas. Integrate additions and corrections as reader-facing prose per [workflow.md](references/workflow.md), preserving explicit verbatim instructions and quotations.
 - For "不配图", "只排版", or "直接格式化", use the no-image path. If image generation is unavailable, follow the capability fallback in [image-production.md](references/image-production.md); do not silently drop requested images.
-- For articles that need video materials, follow [video-materials.md](references/video-materials.md): auto-download the highest available quality (warn the user if quality is low), place videos first in suitable positions, cite only the source in prose/captions without internal processing notes (W002), and when a GIF-converted workbench is requested for Toutiao, keep each GIF <= 10 MB.
+- Follow [video-materials.md](references/video-materials.md). Download the highest quality automatically, flag low quality, prioritize videos and cite only sources (W002). Pair MP4s with standalone GIFs via `make_video_gif.py`. Limit each GIF to 10 MB, trimming the tail for clarity. Verify references survive playback, seeking, editing, saving and reopening.
 - For 补图, continuation, or missing assets, use the missing-image path; preserve finished images.
 - If the user asks to导入草稿箱, create the WeChat text/image draft through official APIs only (never private `mp.weixin.qq.com` endpoints). When the article includes local MP4 videos under Antigravity (built-in Browser Subagent), follow [publishing-wechat-video-browser.md](references/publishing-wechat-video-browser.md) after API draft creation to upload videos to 素材库, insert them at their target paragraphs, and save the draft.
 - Toutiao: with native foreground Chrome Computer Use, follow [publishing-toutiao.md](references/publishing-toutiao.md) exclusively. Otherwise use the Antigravity [Browser Subagent handoff](references/publishing-toutiao-browser.md) when available, without mixing drivers. Hand off the workbench for manual copy if neither is available.
@@ -116,7 +118,7 @@ Generate listed images; package without `--missing-only`.
 
 Before platform writes, follow [pre-publish-check.md](references/pre-publish-check.md): automatically check unchecked articles unless explicitly skipped. Report findings; continue authorized delivery without pending content decisions. Do not ask permission to check. Record only completed checks.
 
-Read [publishing.md](references/publishing.md) before WeChat API calls. Dry-run first. First draft consumes its issue. Later same-conversation, same-slug drafts use `--same-session-revision`: reuse its saved signature; no advance. Never publish/group-send by default.
+Read [publishing.md](references/publishing.md) before WeChat API calls. Dry-run first. First draft consumes its issue. Re-imports across sessions require a matching receipt, `--same-session-revision` and `--update-draft`. Same ID, no advance. Stop on conflicts. Never auto-create duplicates or publish/group-send by default.
 
 Inspect every live WeChat API result immediately. On `40164` or an IP-allowlist error, stop the entire delivery chain: do not retry, upload, package, or continue to Toutiao/Xiaohongshu. Report the outbound IP, ask the user to allowlist it, end the turn, and resume only after acknowledgment.
 

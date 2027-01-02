@@ -113,7 +113,7 @@ rsync -a --exclude=".env" --exclude=".env.lock" --exclude="__pycache__/" --exclu
 2. 根据写好的文章内容生成按角色划分的图片计划
 3. 直接调用 Agent 可用的图片生成能力（如 Codex 内置图片工具）生成题图、正文配图和尾图
 4. 将文章打包成可编辑 HTML 工作台，并用相对路径引用独立图片目录；微信和小红书在复制时临时内嵌图片，头条优先使用与当前内容匹配的公众号回执 HTTPS 图片地址，缺失或失效时回退内嵌原图
-5. 如果你要求导入公众号草稿箱，再使用微信官方 API 创建草稿
+5. 如果你要求导入公众号草稿箱，再使用微信官方 API 创建或更新草稿
 6. 如果你要求三平台同步，再把同一份已确认终稿分别保存到微信、今日头条和小红书草稿
 
 ### 文稿来源
@@ -124,6 +124,10 @@ rsync -a --exclude=".env" --exclude=".env.lock" --exclude="__pycache__/" --exclu
 2. 你只给 Agent 一个选题、观点或文章方向，由 Agent 使用该 skill 直接完成初稿。
 
 如果已有初稿，可以直接粘贴正文，并说明目标风格、读者、是否需要压缩篇幅。若没有初稿，可以只描述主题，例如“写一篇面向普通读者的公众号文章，解释某个新趋势/方法/产品”。
+
+### 用 AGY 写文章
+
+安装并登录 AGY CLI 后，告诉 Codex “用 AGY 写一篇文章”，再附上你的原始口述。Codex 将口述原样交给 Gemini 写稿，随后负责核查、配图、排版和工作台交付。模型设置和调用步骤见 [AGY 写作说明](wechat-article-pipeline/references/agy.md)。
 
 ### 秘书模式
 
@@ -205,7 +209,9 @@ https://developers.weixin.qq.com/platform
 
 如果只绑定一个公众号，后续导入草稿时通常不需要再指定公众号名称。如果绑定了多个公众号，导入草稿前需要告诉 Agent 要导入到哪一个公众号。
 
-正文题图下方的“某某的第 N 篇原创”使用独立字段：默认账号为 `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE`，命名账号为 `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE`。它和草稿箱 API 使用的 `WECHAT_AUTHOR` 不是同一个字段。正常创建一篇全新草稿时，可以在草稿创建成功后安全递增原创篇号；重新创建或修复旧稿时可以不递增，避免错误占用新篇号。
+正文题图下方的“某某的第 N 篇原创”使用独立字段：默认账号为 `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE`，命名账号为 `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE`。它和草稿箱 API 使用的 `WECHAT_AUTHOR` 不是同一个字段。首次创建成功后，原创篇号递增一次。
+
+再次导入同一篇图文时，Agent 会核对公众号和原始回执，通过 `--update-draft` 更新原草稿，沿用草稿 ID 和原创篇号。更新后会回读正文、图片数量和排版。请保留本地回执。如果原稿找不到、账号不符或更新结果不确定，流程会暂停核对。
 
 命名账号的 `<ALIAS>` 建议只使用大写英文、数字和下划线，并避免以 `_SIGNATURE`、`_ORIGINAL`、`_PREVIEW` 结尾；这些后缀和 `AUTHOR`、`ISSUE`、`ACCOUNT` 等字段组合后会形成保留字段名。公众号展示名请放在 `WECHAT_ACCOUNT_<ALIAS>_NAME`。
 
@@ -216,10 +222,10 @@ https://developers.weixin.qq.com/platform
 1. 从 `.env` 读取所选公众号的 AppID/AppSecret
 2. 获取或复用该公众号专属的 stable access token 缓存
 3. 查询公众号草稿箱开关
-4. 上传正文内嵌图片到微信正文图片接口
+4. 按原图内容复用同篇上次成功上传的微信图片地址。只改文字、图注或顺序时无需重传，有新图时每张只传一次。旧回执缺少图片指纹时需补传一次
 5. 上传封面图到永久素材接口
-6. 调用草稿箱接口创建草稿
-7. 可选调用 `draft/get` 验证草稿标题和条目数
+6. 首次导入调用 `draft/add`，同篇修订调用 `draft/update`
+7. 调用 `draft/get` 回读草稿，修订后必须通过核验
 
 草稿导入会把关键步骤和远端返回结果写入本地结果文件。如果草稿已经创建，但后续验证、预览或原创篇号更新失败，可以从已保存的结果继续完成剩余步骤，避免重新上传素材或重复创建草稿。对于无法确认微信端是否已经成功执行的中断，流程会停止并明确提示，而不会贸然再创建一份草稿。
 
@@ -237,6 +243,10 @@ https://developers.weixin.qq.com/platform
 ### 视频素材引入与今日头条动图工作台规范
 
 当文章需要引入视频素材时，统一遵循 [视频素材引入与多平台交付规范](wechat-article-pipeline/references/video-materials.md)：
+
+正文里的 GIF 独占一段，配套 MP4 放在 `image/<slug>/` 或其 `source/` 下并与 GIF 同名。微信预览可播放和拖动视频，其他平台预览及图文复制保留 GIF。不同文件名可通过视频清单配对。旧工作台重新打包后生效。
+
+用 `scripts/make_video_gif.py` 从完整视频制作动图预览，需要 FFmpeg 和 ffprobe。每张 GIF 最多 10,000,000 字节，优先保留清晰度，长片从尾部截短。打包时会再次检查大小。
 
 1. **自动下载最高清晰度并把关画质**：自动下载可用最高清晰度原片（优先官网无水印或高清源），若最高可用画质偏低则主动提醒用户注意；保持原视频横竖屏比例。
 2. **默认视频优先，正文只写出处不写内部处理注释**：在合适段落默认优先放视频；正文和图注只写干净的出处（例如“视频来源：……”），禁止写入“已去除平台标志”“保留高清原片画质”“高清原片已留存”等内部制作过程注释（见 `writing-donts.md` 的 W002）。
@@ -419,6 +429,10 @@ The article can start in either of two ways:
 
 If you already have a draft, paste the text and describe the target style, audience, and whether it should be shortened. If you do not have a draft, describe the topic directly.
 
+### Draft with AGY
+
+After installing and signing in to the AGY CLI, tell Codex “Write an article with AGY” and include your original notes. Codex passes them unchanged to Gemini for drafting, then handles fact-checking, images, formatting, and workbench delivery. See the [AGY drafting guide](wechat-article-pipeline/references/agy.md) for model settings and usage.
+
 ### Secretary Mode
 
 If you have already supplied the article's main judgment, narrative order, examples, and speaking rhythm through dictation or a long rough passage, explicitly say `打开秘书模式` (Open Secretary Mode). The mode organizes what you already said while preserving the opening, conclusion, example order, repeated anchors, emotional pressure, and speaking cadence. It mainly fixes sentence breaks, paragraphs, obvious slips, duplicated filler, and local transitions.
@@ -499,7 +513,9 @@ After you have the `AppID` and `AppSecret`, give them to the agent and include t
 
 If only one Official Account is bound, future draft imports usually do not need an account name. If multiple accounts are bound, tell the agent which Official Account to use before importing a draft.
 
-The visible "author's Nth original article" label below the cover image uses separate fields: `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE` for the default account, or `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE` for named accounts. It is separate from `WECHAT_AUTHOR`, which is only for the draft API author field. For a normal new article, the issue number can be advanced safely after draft creation succeeds; recreating or repairing an older draft can leave the counter unchanged so it does not consume a new issue number.
+The visible "author's Nth original article" label below the cover image uses separate fields: `WECHAT_SIGNATURE_AUTHOR` / `WECHAT_ORIGINAL_ISSUE` for the default account, or `WECHAT_ACCOUNT_<ALIAS>_SIGNATURE_AUTHOR` / `WECHAT_ACCOUNT_<ALIAS>_ORIGINAL_ISSUE` for named accounts. It is separate from `WECHAT_AUTHOR`, which is only for the draft API author field. The first successful import advances the issue once.
+
+Keep the local receipt. When asked to re-import the same article, the agent checks the account and receipt, then uses `--update-draft` to keep the existing draft ID and issue number. Conflicts and uncertain writes stop the import for review.
 
 For named accounts, keep `<ALIAS>` to uppercase ASCII letters, numbers, and underscores, and avoid aliases ending in `_SIGNATURE`, `_ORIGINAL`, or `_PREVIEW`; those suffixes combine with field names such as `AUTHOR`, `ISSUE`, and `ACCOUNT` into reserved keys. Store the public display name in `WECHAT_ACCOUNT_<ALIAS>_NAME`.
 
@@ -510,10 +526,10 @@ When importing a draft, the agent will:
 1. Read the selected account credentials from `.env`
 2. Fetch or reuse an account-specific stable access token
 3. Check the draft-box switch
-4. Upload embedded body images to the WeChat body-image API
+4. Reuse unchanged body images from the same draft’s last successful receipt. Text and order changes skip uploads. Each new image uploads once. Older receipts without image hashes require one fresh upload.
 5. Upload the cover image as permanent material
-6. Create the draft through the draft-box API
-7. Optionally verify the created draft with `draft/get`
+6. Use `draft/add` for the first import and `draft/update` for revisions
+7. Read back the draft with `draft/get`. Updates require verification of the text, images and layout.
 
 Draft delivery records important steps and remote results in a local result file. If the draft was created but a later verification, preview, or issue-number update fails, the remaining work can continue from the saved result instead of uploading assets again or creating another draft. If an interruption leaves the remote outcome unknowable, the workflow stops and reports the uncertainty rather than risking a duplicate draft.
 
@@ -531,6 +547,10 @@ WeChat's official permanent video API (`add_material?type=video`) yields `apiv_`
 ### Video Material Sourcing & Toutiao GIF Workbench
 
 When an article needs video materials, follow [video-materials.md](wechat-article-pipeline/references/video-materials.md):
+
+Place a GIF in its own Markdown paragraph and keep the matching MP4 under `image/<slug>/` or its `source/` directory. The WeChat preview plays the video with seek controls. Other previews and rich copy keep the GIF. A video plan can pair different filenames. Rebuild existing workbenches to enable playback.
+
+Use `scripts/make_video_gif.py` with FFmpeg and ffprobe to create previews up to 10,000,000 bytes each. Long clips retain clarity by dropping frames from the end. Packaging checks the size again.
 
 1. **Auto-download highest quality & warn on low quality**: automatically download the highest available HD video source (preferring clean official masters) while preserving native orientation; proactively warn the user if only low-quality footage is available.
 2. **Video-first placement with source-only captions**: prefer placing videos directly in appropriate body sections; write only clean source attribution in prose and captions, never internal processing annotations such as watermark removal or quality notes (`W002` in `writing-donts.md`).

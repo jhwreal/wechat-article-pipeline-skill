@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
+from workbench_video import byte_range
+
 # Preserve the public helpers previously imported from this CLI module.
 from workbench_document import (
     WorkbenchDocument, RevisionConflict, RecoveryRequired, ManifestRefreshRequest,
@@ -72,6 +74,47 @@ def make_handler(document: WorkbenchDocument):
             self.end_headers()
             self.wfile.write(encoded)
 
+        def serve_video(self, target: Path, *, head: bool) -> None:
+            try:
+                stream = target.open("rb")
+            except OSError:
+                self.send_error(404)
+                return
+            with stream:
+                size = stream.seek(0, 2)
+                header = self.headers.get("Range")
+                start, end = 0, size - 1
+                if header is not None:
+                    try:
+                        start, end = byte_range(header, size)
+                    except ValueError:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                self.send_response(206 if header is not None else 200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Accept-Ranges", "bytes")
+                if header is not None:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                remaining = end - start + 1
+                self.send_header("Content-Length", str(remaining))
+                self.end_headers()
+                if head:
+                    return
+                stream.seek(start)
+                try:
+                    while remaining:
+                        chunk = stream.read(min(remaining, 256 * 1024))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    # Seeking cancels the previous range request.
+                    return
+
         def serve_document_or_asset(self, *, head: bool = False) -> None:
             if not self.has_valid_host():
                 self.send_json(403, {"error": "invalid host"})
@@ -89,6 +132,9 @@ def make_handler(document: WorkbenchDocument):
                 self.end_headers()
                 if not head:
                     self.wfile.write(body)
+                return
+            if target.suffix.lower() == ".mp4" and document.allows_video(target):
+                self.serve_video(target, head=head)
                 return
             allowed = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".js"}
             if not is_relative_to(target, document.workspace) or not target.is_file() or target.suffix.lower() not in allowed:

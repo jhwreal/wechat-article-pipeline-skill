@@ -18,6 +18,7 @@ import release_info
 import wechat_account_config as account_config
 from article_core import require_title
 from article_identity import markdown_source_snapshot
+from wechat_draft_revision import previous_draft
 from atomic_files import atomic_write_text
 from image_jobs_contract import normalize_image_jobs, derive_image_plan, render_image_plan_markdown
 
@@ -153,11 +154,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--same-session-revision",
         action="store_true",
-        help=(
-            "Reuse this article's saved original-issue signature for a revision "
-            "of the same article in the current agent conversation. The resulting signed manifest "
-            "will not consume another issue after draft creation."
-        ),
+        help="Reuse the original issue from this article's draft receipt or saved job for an in-place revision.",
     )
     parser.add_argument(
         "--no-increment-original-issue",
@@ -662,6 +659,7 @@ def render_html(job: dict, job_path: Path, out_path: Path, template_path: Path, 
         build_info=release_info.workbench_build_info(template_path),
         platform_adapters=release_info.platform_adapters(),
         source_job_fingerprint=source_job_fingerprint,
+        output_path=out_path,
     )
     validate_workbench_html(html, expected_visual_count)
     if job_path.resolve() != out_path.with_suffix(".job.json").resolve():
@@ -795,8 +793,18 @@ def main() -> None:
     )
     job_out = (args.job_out or args.out.with_suffix(".job.json")).resolve()
     previous_signature = None
-    if args.same_session_revision and job_out.is_file():
-        previous_signature = json.loads(job_out.read_text(encoding="utf-8")).get("article_signature")
+    if args.same_session_revision:
+        manifest_out = (args.publish_manifest_out or default_publish_manifest_path(args.out)).resolve()
+        receipt_path = manifest_out.with_suffix(".wechat-api-result.json")
+        if receipt_path.is_file():
+            # An intervening workbench rebuild may have replaced the job's issue.
+            prior = previous_draft(receipt_path, manifest_out, signature_account, source_snapshot["path"])
+            previous_signature = {
+                "issue_env_key": signature_issue_key(signature_account),
+                "issue": prior["original_issue_policy"]["issue"],
+            }
+        elif job_out.is_file():
+            previous_signature = json.loads(job_out.read_text(encoding="utf-8")).get("article_signature")
     article_signature = resolve_signature_metadata(
         env_file=env_file,
         account=signature_account,
@@ -838,6 +846,7 @@ def main() -> None:
     job["storage_key"] = args.storage_key or make_content_storage_key(page_title or slug_source, markdown, job["visuals"])
     job["source_markdown"] = source_snapshot
 
+    builder.validate_gif_sizes(job["article_markdown"], job["visuals"], job_out.parent, args.out)
     atomic_write_text(job_out, json.dumps(job, ensure_ascii=False, indent=2) + "\n")
 
     render_html(

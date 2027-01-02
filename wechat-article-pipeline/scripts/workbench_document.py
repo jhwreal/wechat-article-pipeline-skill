@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import quote
 
 import build_wechat_article_workbench as builder
+from workbench_video import GIF_MAX_BYTES, preview_videos, video_url
 import wechat_account_config as account_config
 from atomic_files import locked_file, atomic_replace, atomic_write_bytes, atomic_write_text, fsync_directory
 
@@ -215,7 +216,8 @@ def validate_pasted_image(payload: bytes, mime_type: str) -> str:
         raise ValueError("unsupported image type; use PNG, JPEG, WebP, or GIF")
     if not payload:
         raise ValueError("pasted image is empty")
-    if len(payload) > MAX_ASSET_BYTES:
+    limit = GIF_MAX_BYTES if mime_type == "image/gif" else MAX_ASSET_BYTES
+    if len(payload) > limit:
         raise ValueError("pasted image exceeds the 10 MB limit")
 
     signatures = {
@@ -712,6 +714,14 @@ class WorkbenchDocument:
             out.update(sourceConflict=bool(source_conflicts), sourceConflictFiles=source_conflicts)
             return out
 
+    def allows_video(self, target: Path) -> bool:
+        if not target.is_relative_to(self.image_dir):
+            return False
+        with self._guard():
+            source = self.html_path.read_text(encoding="utf-8")
+            markdown = builder.read_bootstrap(source)["markdown"]
+            return video_url(self.html_path, target) in preview_videos(self.html_path, markdown).values()
+
     def served_html(self) -> bytes:
         with self._guard():
             source = self.html_path.read_text(encoding="utf-8")
@@ -719,7 +729,9 @@ class WorkbenchDocument:
             if self.job_path.is_file():
                 job = json.loads(self.job_path.read_text(encoding="utf-8"))
                 urls, receipt = builder.discover_platform_image_urls(job, self.job_path)
+            markdown = builder.read_bootstrap(source)["markdown"]
             source = builder.replace_bootstrap(source, {
+                "previewVideos": preview_videos(self.html_path, markdown) or None,
                 "platformImageUrls": urls, "platformImageSource": receipt,
                 "documentId": self.document_id, "documentPath": self.document_path,
                 "baseRevision": self._state.get("coreRevision", 0),
@@ -1020,7 +1032,11 @@ class WorkbenchDocument:
                     raise ValueError("duplicate wechat-bootstrap nodes")
                 if bootstrap_matches:
                     updated_html = builder.replace_bootstrap(
-                        html_text, {"markdown": markdown, "workbenchState": state}
+                        html_text, {
+                            "markdown": markdown,
+                            "workbenchState": state,
+                            "previewVideos": preview_videos(self.html_path, markdown) or None,
+                        }
                     )
                 else:
                     updated_html = builder.replace_default_markdown(html_text, markdown)

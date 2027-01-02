@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import unquote, unquote_to_bytes
 
 import release_info
+from workbench_video import GIF_MAX_BYTES, preview_videos
 from article_core import extract_title, require_title, image_matches, image_target, local_image_path
 from atomic_files import atomic_write_bytes, atomic_write_text
 from platform_assets import (
@@ -97,12 +98,27 @@ def companion_job_path(html: Path, workspace: Path | None = None) -> Path:
     return candidate
 
 
+def embed_video_player(html_text: str, videos: dict[str, str]) -> str:
+    marker = "    /* WORKBENCH_VIDEO_JS */"
+    if not videos or marker not in html_text:
+        return html_text
+    player = Path(__file__).resolve().parents[1] / "assets" / "workbench-video.js"
+    return html_text.replace(marker, player.read_text(encoding="utf-8"), 1)
+
+
 def replace_bootstrap(html_text: str, updates: dict[str, Any]) -> str:
     matches = list(BOOTSTRAP_RE.finditer(html_text))
     if len(matches) > 1: raise ValueError("duplicate wechat-bootstrap nodes")
     if len(matches) == 1:
         current = json.loads(matches[0].group(1)); current.update(updates)
-        return html_text[:matches[0].start(1)] + html_safe_json(current) + html_text[matches[0].end(1):]
+        prefix = html_text[:matches[0].start(1)]
+        suffix = html_text[matches[0].end(1):]
+        if "previewVideos" in updates:
+            if updates["previewVideos"]:
+                suffix = embed_video_player(suffix, updates["previewVideos"])
+            else:
+                current.pop("previewVideos", None)
+        return prefix + html_safe_json(current) + suffix
     return html_text
 
 
@@ -362,6 +378,7 @@ def apply_template(
     build_info: dict[str, Any] | None = None,
     platform_adapters: dict[str, dict[str, Any]] | None = None,
     source_job_fingerprint: str | None = None,
+    output_path: Path | None = None,
 ) -> str:
     markdown, markdown_metadata = split_front_matter(markdown)
     article_metadata = job.get("article_metadata") or markdown_metadata
@@ -406,6 +423,11 @@ def apply_template(
         "buildInfo": build_info or release_info.workbench_build_info(DEFAULT_TEMPLATE),
         "clipboardAssetsScript": str(job.get("clipboard_assets_script", "")).strip(),
     }
+    if output_path:
+        videos = preview_videos(output_path, markdown)
+        if videos:
+            bootstrap["previewVideos"] = videos
+            html_text = embed_video_player(html_text, videos)
     if html_text.count("{{BOOTSTRAP_JSON}}") != 1: raise ValueError("expected exactly one {{BOOTSTRAP_JSON}} placeholder")
     html_text = html_text.replace("{{BOOTSTRAP_JSON}}", html_safe_json(bootstrap), 1)
     controller_path = Path(__file__).resolve().parents[1] / "assets" / "workbench-save-controller.js"
@@ -455,6 +477,48 @@ def write_support_files(
 
 def clipboard_assets_path(out_path: Path) -> Path:
     return out_path.with_name(f"{out_path.stem}.clipboard-assets.js")
+
+
+def validate_gif_sizes(markdown: str, visuals: dict, job_dir: Path, out_path: Path) -> None:
+    """Preflight video previews before replacing an existing article package."""
+    def is_inline_gif(uri: str) -> bool:
+        return uri.partition(",")[0].split(";", 1)[0].lower() == "data:image/gif"
+
+    def check(name: str, size: int) -> None:
+        if size > GIF_MAX_BYTES:
+            raise ValueError(
+                f"GIF {name} 共 {size:,} 字节，超过 10 MB。请用 make_video_gif.py "
+                "从源视频重新生成，保留清晰度并截短尾部。"
+            )
+
+    for name, spec in visuals.items():
+        if not isinstance(spec, dict):
+            continue
+        if spec.get("path"):
+            path = job_dir / spec["path"]
+            if path.suffix.lower() == ".gif" and path.is_file():
+                check(path.name, path.stat().st_size)
+        elif is_inline_gif(spec.get("data_uri") or ""):
+            check(name, len(decode_data_uri(spec["data_uri"])[0]))
+        elif spec.get("mime_type") == "image/gif" and "base64" in spec:
+            check(name, len(base64.b64decode(spec["base64"])))
+
+    directories = tuple(dict.fromkeys((out_path.resolve().parent, job_dir.resolve())))
+    for match in image_matches(markdown):
+        ref = image_target(match)
+        if is_inline_gif(ref):
+            check("内嵌动图", len(decode_data_uri(ref)[0]))
+            continue
+        if ref.startswith("data:") or not unquote(ref).lower().endswith(".gif") or "://" in ref:
+            continue
+        for directory in directories:
+            try:
+                path = local_image_path(ref, directory)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if path.is_file():
+                check(ref, path.stat().st_size)
+                break
 
 
 def markdown_clipboard_image(reference: str, directories: tuple[Path, ...]) -> str:
@@ -520,6 +584,7 @@ def write_clipboard_assets(
     job_dir: Path,
     markdown: str = "",
 ) -> str:
+    validate_gif_sizes(markdown, visuals, job_dir, out_path)
     content = clipboard_assets_text(out_path, rendered_visuals, visuals, job_dir, markdown)
     if not content:
         return ""
@@ -601,6 +666,7 @@ def main() -> None:
         build_info=release_info.workbench_build_info(args.template),
         platform_adapters=release_info.platform_adapters(),
         source_job_fingerprint=source_job_fingerprint,
+        output_path=args.out,
     )
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
